@@ -1,0 +1,23 @@
+urg_node:
+  ros__parameters:
+    angle_max: 3.14
+    angle_min: -3.14
+    ip_address: "192.168.0.10"
+    ip_port: 10940
+    # serial_port: "/dev/sensors/hokuyo"
+    serial_baud: 115200
+    laser_frame_id: "laser"
+    calibrate_time: false
+    default_user_latency: 0.0
+    diagnostics_tolerance: 0.05
+    diagnostics_window_time: 5.0
+    error_limit: 4
+    get_detailed_status: false
+    # Needed to color the scan by return strength in RViz, which is how sensor tilt is
+    # checked: a level LiDAR gives an even color across one flat surface, a tilted one
+    # shows the color sweeping (e.g. yellow -> red) along the same wall. MCL itself only
+    # reads ranges, so this costs nothing but message size.
+    publish_intensity: true
+    publish_multiecho: false
+    cluster: 1
+    skip: 0

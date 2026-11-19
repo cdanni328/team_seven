@@ -1,0 +1,11 @@
+# VESC (STM32 Virtual COM Port) -> /dev/sensors/vesc
+# vesc.yaml 의 port: /dev/sensors/vesc 와 맞춘다.
+# VID/PID 가 다르면 `udevadm info -a -n /dev/ttyACM0 | grep -E "idVendor|idProduct"` 로 확인해 수정.
+KERNEL=="ttyACM[0-9]*", ACTION=="add", ATTRS{idVendor}=="0483", ATTRS{idProduct}=="5740", MODE="0666", GROUP="dialout", SYMLINK+="sensors/vesc"
+
+# 조이스틱 (Logitech F710) -> /dev/input/joypad-f710
+KERNEL=="js[0-9]*", ACTION=="add", ATTRS{idVendor}=="046d", ATTRS{idProduct}=="c219", SYMLINK+="input/joypad-f710"
+
+# 설치:
+#   sudo cp scripts/udev/99-team-seven.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
