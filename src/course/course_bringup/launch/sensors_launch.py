@@ -4,7 +4,9 @@ VESC 없이 센서 연결만 확인할 때 사용한다.
 
   ros2 launch course_bringup sensors_launch.py
   ros2 launch course_bringup sensors_launch.py use_lidar:=false          # 카메라만
-  ros2 launch course_bringup sensors_launch.py video_device:=/dev/video2
+
+카메라: FLIR Blackfly S (USB3 Vision) -> spinnaker_camera_driver, /camera/image_raw
+LiDAR : YDLIDAR Ethernet (TCP 192.168.0.11:8090) -> ydlidar_ros2_driver, /scan
 """
 import os
 
@@ -42,7 +44,6 @@ def _static_tf(name, parent, child, tf):
 
 def generate_launch_description():
     share = get_package_share_directory('course_bringup')
-    stack_share = get_package_share_directory('f1tenth_stack')
 
     args = [
         DeclareLaunchArgument('use_lidar', default_value='true'),
@@ -50,38 +51,36 @@ def generate_launch_description():
         DeclareLaunchArgument('use_rviz', default_value='true'),
         DeclareLaunchArgument(
             'lidar_config',
-            default_value=os.path.join(stack_share, 'config', 'sensors.yaml'),
-            description='urg_node 파라미터 (IP, 각도 범위)'),
+            default_value=os.path.join(share, 'config', 'ydlidar.yaml'),
+            description='ydlidar_ros2_driver 파라미터 (IP, 포트, 각도 범위)'),
         DeclareLaunchArgument(
             'camera_config',
-            default_value=os.path.join(share, 'config', 'camera.yaml'),
-            description='usb_cam 파라미터'),
-        DeclareLaunchArgument(
-            'video_device', default_value='/dev/video0',
-            description='카메라 장치 경로 (camera.yaml 값을 덮어씀)'),
+            default_value=os.path.join(share, 'config', 'flir_camera.yaml'),
+            description='spinnaker_camera_driver 파라미터 (serial, 해상도, 노출)'),
         DeclareLaunchArgument(
             'rviz_config',
             default_value=os.path.join(share, 'rviz', 'sensors.rviz')),
     ]
 
     lidar = Node(
-        package='urg_node',
-        executable='urg_node_driver',
-        name='urg_node',
+        package='ydlidar_ros2_driver',
+        executable='ydlidar_ros2_driver_node',
+        name='ydlidar',
         output='screen',
         parameters=[LaunchConfiguration('lidar_config')],
         condition=IfCondition(LaunchConfiguration('use_lidar')),
     )
 
+    # Blackfly S 의 GenICam 노드 정의 파일 (driver 패키지에 포함)
+    spinnaker_share = get_package_share_directory('spinnaker_camera_driver')
     camera = Node(
-        package='usb_cam',
-        executable='usb_cam_node_exe',
-        name='usb_cam',
-        namespace='camera',
+        package='spinnaker_camera_driver',
+        executable='camera_driver_node',
+        name='camera',
         output='screen',
         parameters=[
             LaunchConfiguration('camera_config'),
-            {'video_device': LaunchConfiguration('video_device')},
+            {'parameter_file': os.path.join(spinnaker_share, 'config', 'blackfly_s.yaml')},
         ],
         condition=IfCondition(LaunchConfiguration('use_camera')),
     )

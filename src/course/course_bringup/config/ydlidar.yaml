@@ -1,0 +1,39 @@
+# YDLIDAR TEA (Ethernet, TCP 192.168.0.11:8090) - ydlidar_ros2_driver 파라미터.
+# 실측(2026-11-19): Model TEA, FW 1.6, 30K samples/s, health good.
+# Hokuyo 용 urg_node 로는 동작하지 않는다.
+#
+# 네트워크: Jetson eno1 = 192.168.0.15/24 (nmcli 프로필 'lidar').
+# 라이다 IP 는 공장 기본값 192.168.0.11. ping 이 안 되면 192.168.0.0/24 를 훑어 찾는다.
+#
+# 원본: src/third_party/ydlidar_ros2_driver/params/TEA.yaml 을 기준으로,
+# TCP 접속(device_type: 1) + TOF 계열(lidar_type: 0) 로 둔다.
+# 드라이버가 시작할 때 로그에 실제 모델명을 찍으므로, 모델에 맞게 frequency/range_max 를 조정한다.
+/**:
+  ros__parameters:
+    port: 192.168.0.11
+    # 네트워크 모델은 baudrate 자리에 TCP 포트 번호를 넣는다.
+    baudrate: 8090
+    # 0 = TYPE_TOF (TG/TEA 계열)
+    lidar_type: 0
+    # 0 = serial, 1 = TCP, 2 = UDP
+    device_type: 1
+    frame_id: laser
+    ignore_array: ""
+    sample_rate: 20
+    abnormal_check_count: 4
+    fixed_resolution: true
+    reversion: true
+    inverted: true
+    auto_reconnect: true
+    isSingleChannel: false
+    # RViz 에서 반사 강도로 색을 칠해 센서 기울기를 확인할 때 쓴다.
+    intensity: true
+    support_motor_dtr: false
+    angle_max: 180.0
+    angle_min: -180.0
+    range_max: 30.0
+    range_min: 0.05
+    # TEA 제조사 기본값. 10.0 으로 두면 라이다 회전수를 낮춰 버린다 (20 Hz -> 10 Hz).
+    frequency: 20.0
+    invalid_range_is_inf: false
+    debug: false

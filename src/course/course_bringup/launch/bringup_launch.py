@@ -27,7 +27,6 @@ def generate_launch_description():
         DeclareLaunchArgument('use_lidar', default_value='true'),
         DeclareLaunchArgument('use_camera', default_value='true'),
         DeclareLaunchArgument('use_rviz', default_value='true'),
-        DeclareLaunchArgument('video_device', default_value='/dev/video0'),
         # 차량 보정값(speed_to_erpm_gain, servo gain/offset 등)은 이 파일에서 수정한다.
         DeclareLaunchArgument('vesc_config',
                               default_value=os.path.join(stack_cfg, 'vesc.yaml')),
@@ -43,7 +42,6 @@ def generate_launch_description():
             'use_lidar': LaunchConfiguration('use_lidar'),
             'use_camera': LaunchConfiguration('use_camera'),
             'use_rviz': LaunchConfiguration('use_rviz'),
-            'video_device': LaunchConfiguration('video_device'),
         }.items(),
     )
 

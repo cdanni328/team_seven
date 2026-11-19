@@ -8,8 +8,7 @@ cd "$(dirname "$0")/.."
 sudo apt update
 sudo apt install -y \
   python3-colcon-common-extensions python3-rosdep v4l-utils \
-  ros-humble-urg-node \
-  ros-humble-usb-cam \
+  ros-humble-spinnaker-camera-driver \
   ros-humble-image-transport-plugins \
   ros-humble-rqt-image-view \
   ros-humble-rviz2 \
@@ -28,7 +27,9 @@ rosdep update
 source /opt/ros/humble/setup.bash
 rosdep install --from-paths src --ignore-src -r -y
 
-# 카메라 장치 접근 권한 (재로그인 후 적용)
+# YDLIDAR SDK/드라이버는 src/third_party 에 있어 colcon build 로 같이 빌드된다 (apt 패키지 없음).
+
+# 장치 접근 권한 (재로그인 후 적용)
 sudo usermod -aG video,dialout "$USER"
 
 echo
