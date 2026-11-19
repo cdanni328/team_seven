@@ -1,0 +1,22 @@
+# lane_follower 파라미터 (시뮬레이터 검증값). 실측 후 wheelbase, max_steer, a_lat 등을 바꾼다.
+lane_follower:
+  ros__parameters:
+    v_max: 3.0            # 첫 실차 주행은 1.0부터
+    v_min: 1.0
+    a_lat: 4.0            # 코너 횡가속도 한계 [m/s^2]
+    q_l1: 0.5             # L1 = q_l1 + m_l1 * 속도
+    m_l1: 0.3
+    l1_min: 0.5
+    l1_max: 2.0
+    wheelbase: 0.33
+    max_steer: 0.4
+    distances: [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]   # 중심선에서 뽑을 점 [m]
+    max_dist: 3.0
+    jump: 0.5
+    hold: 0.5             # 차선 놓침 유지 시간 [s] (계획서 2.4는 0.3)
+    predict_t: 0.1
+    rate_hz: 40.0
+    path_timeout: 0.25
+    path_topic: /lane/center_path
+    drive_feedback_topic: /drive
+    out_topic: /lane/drive
