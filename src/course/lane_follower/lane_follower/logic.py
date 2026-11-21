@@ -20,6 +20,7 @@ class Params:
         self.max_dist = 3.0         # 이보다 먼 점은 엉뚱한 점으로 버림 [m]
         self.jump = 0.5             # 직전보다 옆으로 이만큼 튀면 잠깐(0.3초) 버림 [m]
         self.hold = 0.5             # 차선을 놓쳐도 이 시간 동안 조향 유지 + 감속 [s]
+        self.min_path = 1.0         # 보이는 중심선이 이보다 짧으면(테이프 끝 등) '놓침'으로 처리 [m]
         self.predict_t = 0.1        # 지연 보상 [s], 0이면 끔
         self.rate_hz = 40.0
         for k, v in kw.items():
@@ -77,6 +78,7 @@ class LaneLogic:
         self.last_y, self.last_y_t = None, -1e9
         self.rejects = 0
         self.hold_s = 0.0
+        self.steer_good = 0.0                   # 마지막으로 정상 차선에서 계산한 조향
 
     def on_drive(self, now, speed, steer):
         self.speed_now, self.steer_now = speed, steer
@@ -100,17 +102,20 @@ class LaneLogic:
     def step(self, now, points):
         """points: 차 기준 중심선 점들(최신, 끊겼으면 None) → (속도, 조향, 차선 정상 여부)."""
         pts = self.check(now, points)
+        if pts and self.p.predict_t > 0:
+            while self.history and self.history[0][0] < now - self.p.predict_t:
+                self.history.popleft()
+            fut = integrate([(v, s) for _, v, s in self.history], 1.0 / self.p.rate_hz, self.p.wheelbase)
+            # 차 바로 앞(0.3 m 안) 점은 잡음이 조향을 크게 흔들어서 뺌
+            pts = [q for q in to_future_frame(pts, *fut) if q[0] > 0.05 and math.hypot(*q) > 0.3]
+        if pts and math.hypot(*pts[-1]) < self.p.min_path:
+            pts = None                          # 테이프가 끝나 가서 짧은 중심선 → 믿지 않음
         if pts:
             self.ok_t = now
-            if self.p.predict_t > 0:
-                while self.history and self.history[0][0] < now - self.p.predict_t:
-                    self.history.popleft()
-                fut = integrate([(v, s) for _, v, s in self.history], 1.0 / self.p.rate_hz, self.p.wheelbase)
-                ahead = [q for q in to_future_frame(pts, *fut) if q[0] > 0.05]
-                pts = ahead if ahead else pts
             v, s = pure_pursuit(pts, self.speed_now, self.p)
-            return v, max(-self.p.max_steer, min(self.p.max_steer, s)), True
+            self.steer_good = max(-self.p.max_steer, min(self.p.max_steer, s))
+            return v, self.steer_good, True
         if now - self.ok_t < self.p.hold:
             self.hold_s += 1.0 / self.p.rate_hz
-            return min(self.speed_now, self.p.v_min), self.steer_now, False   # 잠깐 놓침 → 조향 유지, 감속
-        return 0.0, self.steer_now, False
+            return min(self.speed_now, self.p.v_min), self.steer_good, False   # 잠깐 놓침 → 마지막 정상 조향 유지, 감속
+        return 0.0, self.steer_good, False

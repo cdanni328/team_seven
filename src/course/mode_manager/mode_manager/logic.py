@@ -4,7 +4,9 @@
 - 차선이 잘 보이는 중(lane_ok): 양옆 모두 '끊김 없는 벽'(옆 빔 90% 이상)일 때만 DUCT, 아니면 LANE
   → 구경꾼·화분을 덕트로 착각하지 않게
 - 차선이 안 보이는 중: 양옆에 벽이 보이면(30% 이상) DUCT, 양옆이 비면 LANE, 한쪽만이면 유지
-- 조건이 hold 초 이상 계속돼야 전환, 출발 직후 차선을 한 번도 못 봤으면 1초 대기
+- lane_follower가 '놓침'(False)을 보내면 그 즉시 '차선이 안 보이는 중'으로 봄 (테이프가 끝나는 덕트 입구)
+- 조건이 hold 초(LANE→DUCT), hold_to_lane 초(DUCT→LANE) 이상 계속돼야 전환, 출발 직후 차선을 한 번도 못 봤으면 1초 대기
+  → 덕트 출구에서 차선이 보이면 빨리 LANE으로 넘어가 차선을 넘지 않게
 - 전환 순간 휘청이지 않게 조향 변화량·가감속 제한, 선택된 명령이 끊기면 정지"""
 import math
 
@@ -16,7 +18,8 @@ class Params:
         self.side_to_deg = 120.0
         self.wall_fraction = 0.3
         self.wall_fraction_strong = 0.9
-        self.hold = 0.3                 # 전환 조건 유지 시간 [s]
+        self.hold = 0.3                 # LANE → DUCT 전환 조건 유지 시간 [s]
+        self.hold_to_lane = 0.1         # DUCT → LANE 전환 조건 유지 시간 [s]
         self.lane_trust = 0.3           # 이 시간 안에 lane_ok가 있었으면 '차선이 보이는 중' [s]
         self.startup_wait = 1.0
         self.initial_mode = 'LANE'
@@ -55,6 +58,7 @@ class ModeLogic:
         self.mode = self.p.initial_mode
         self.pending_since = None
         self.lane_ok_t = -1e9
+        self.lane_lost = False          # 가장 최근 /lane/ok가 False였는지
         self.t_start = None
         self.speed = 0.0
         self.steer = 0.0
@@ -62,6 +66,7 @@ class ModeLogic:
     def on_lane_ok(self, now, ok):
         if ok:
             self.lane_ok_t = now
+        self.lane_lost = not ok
 
     def step(self, now, scan, duct_cmd, lane_cmd):
         """scan = (ranges, angle_min, angle_inc) 또는 None
@@ -71,7 +76,7 @@ class ModeLogic:
         if self.t_start is None:
             self.t_start = now
         switched = None
-        trusted = now - self.lane_ok_t < p.lane_trust
+        trusted = now - self.lane_ok_t < p.lane_trust and not self.lane_lost
         starting = self.lane_ok_t < -1e8 and now - self.t_start < p.startup_wait
         if scan is not None and not starting:
             fl, fr = side_walls(*scan, p)
@@ -84,7 +89,7 @@ class ModeLogic:
             if want != self.mode:
                 if self.pending_since is None:
                     self.pending_since = now
-                elif now - self.pending_since >= p.hold:
+                elif now - self.pending_since >= (p.hold_to_lane if want == 'LANE' else p.hold):
                     switched = f'{self.mode} → {want}'
                     self.mode, self.pending_since = want, None
             else:

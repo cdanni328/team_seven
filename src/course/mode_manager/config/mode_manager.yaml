@@ -7,7 +7,8 @@ mode_manager:
     side_to_deg: 120.0
     wall_fraction: 0.3        # 차선이 안 보일 때 덕트 판단 기준
     wall_fraction_strong: 0.9 # 차선이 보일 때 덕트 판단 기준 (끊김 없는 벽)
-    hold: 0.3
+    hold: 0.3                 # LANE → DUCT 전환 대기 [s]
+    hold_to_lane: 0.1         # DUCT → LANE 전환 대기 [s] (덕트 출구에서 차선 넘지 않게)
     lane_trust: 0.3
     startup_wait: 1.0
     max_steer: 0.4

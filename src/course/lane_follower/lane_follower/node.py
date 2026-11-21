@@ -16,7 +16,7 @@ class LaneFollower(Node):
         super().__init__('lane_follower')
         defaults = Params()
         names = ['v_max', 'v_min', 'a_lat', 'q_l1', 'm_l1', 'l1_min', 'l1_max', 'wheelbase', 'max_steer',
-                 'max_dist', 'jump', 'hold', 'predict_t', 'rate_hz']
+                 'max_dist', 'jump', 'hold', 'min_path', 'predict_t', 'rate_hz']
         kw = {n: float(self.declare_parameter(n, float(getattr(defaults, n))).value) for n in names}
         kw['distances'] = list(self.declare_parameter('distances', defaults.distances).value)
         self.p = Params(**kw)

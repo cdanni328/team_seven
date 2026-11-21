@@ -14,6 +14,7 @@ lane_follower:
     max_dist: 3.0
     jump: 0.5
     hold: 0.5             # 차선 놓침 유지 시간 [s] (계획서 2.4는 0.3)
+    min_path: 1.0         # 보이는 중심선이 이보다 짧으면 놓침 처리 (테이프 끝) [m]
     predict_t: 0.1
     rate_hz: 40.0
     path_timeout: 0.25
