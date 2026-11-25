@@ -1,0 +1,20 @@
+# mode_manager 파라미터 (시뮬레이터 검증값). 덕트 폭이 다르면 wall_dist를 (덕트폭/2 + 0.4) 정도로.
+mode_manager:
+  ros__parameters:
+    initial_mode: LANE        # 출발 위치가 덕트 안이면 DUCT (LANE이어도 1.3초 안에 바뀜)
+    wall_dist: 1.2            # 옆으로 이 거리 안이면 '벽' [m]
+    side_from_deg: 60.0
+    side_to_deg: 120.0
+    wall_fraction: 0.3        # 차선이 안 보일 때 덕트 판단 기준
+    wall_fraction_strong: 0.9 # 차선이 보일 때 덕트 판단 기준 (끊김 없는 벽)
+    hold: 0.3                 # LANE → DUCT 전환 대기 [s]
+    hold_to_lane: 0.1         # DUCT → LANE 전환 대기 [s] (덕트 출구에서 차선 넘지 않게)
+    lane_trust: 0.3
+    startup_wait: 1.0
+    max_steer: 0.4
+    steer_rate: 4.0
+    accel: 3.0
+    cmd_timeout: 0.25
+    rate_hz: 40.0
+    scan_timeout: 0.25
+    scan_topic: /scan
