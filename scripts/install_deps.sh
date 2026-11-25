@@ -17,7 +17,12 @@ sudo apt install -y \
   ros-humble-ackermann-msgs \
   ros-humble-serial-driver \
   ros-humble-asio-cmake-module \
-  ros-humble-diagnostic-updater
+  ros-humble-diagnostic-updater \
+  ros-humble-slam-toolbox \
+  ros-humble-cv-bridge \
+  python3-scipy \
+  python3-opencv \
+  python3-pytest
 
 # 나머지는 package.xml 기준으로 rosdep 이 채운다.
 if [ ! -f /etc/ros/rosdep/sources.list.d/20-default.list ]; then

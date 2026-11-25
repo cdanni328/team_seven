@@ -56,6 +56,11 @@ source install/setup.bash
 - `--symlink-install`로 빌드하면 yaml·launch 수정이 재빌드 없이 반영된다.
 - YDLIDAR SDK는 `src/third_party/`에 있어 위 `colcon build` 한 번으로 SDK → 드라이버 순서로 빌드된다.
   공식 안내처럼 `sudo make install`로 `/usr/local`에 설치할 필요가 없다.
+- 인지·판단 패키지용 의존성(`slam_toolbox`, `cv_bridge`, scipy, OpenCV, pytest)도 `install_deps.sh`에 들어 있다.
+  예전에 `install_deps.sh`를 이미 실행한 Jetson은 추가된 것만 설치하면 된다:
+  ```bash
+  sudo apt install -y ros-humble-slam-toolbox ros-humble-cv-bridge python3-scipy python3-opencv python3-pytest
+  ```
 
 ## 1단계: 센서 연결 확인
 
