@@ -2,7 +2,8 @@
 
 자동차공학실험 1/10 자율주행 차량 workspace (ROS 2 Humble, Jetson Orin Nano).
 F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 가져왔다.
-전체 계획은 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
+프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
+[docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
 ## 차량 센서
 
@@ -37,7 +38,7 @@ team_seven/
 └── docs/
 ```
 
-앞으로 추가할 패키지 (계획서 2.2절): `duct_follower`, `lane_perception`, `lane_follower`, `mode_manager`.
+앞으로 추가할 패키지 (진행 계획서 3.6절): `gap_follower`, `lane_detector`, `lane_follower`, `mode_manager`, `lap_memory`.
 
 ## Jetson 최초 설정
 
@@ -125,12 +126,19 @@ ros2 run tf2_ros tf2_echo base_link laser
 ros2 launch course_bringup bringup_launch.py
 ```
 VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는 `/drive`로 발행하고,
-조이스틱(`/teleop`)이 항상 우선이다. 차량 보정값은 계획서 3장에 따라
-`src/f1tenth_system/f1tenth_stack/config/vesc.yaml`에서 수정한다.
+조이스틱(`/teleop`)이 항상 우선이다. 차량 보정값은 진행 계획서 4.2절 순서에 따라
+`src/f1tenth_system/f1tenth_stack/config/vesc.yaml`에서 실측하며 고친다.
 
-주의 (아직 Miru 차량 값 그대로):
-- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`, `current_max: 100.0`.
-  처음엔 바퀴를 띄운 상태에서 보정하고, `joy_teleop.yaml` 속도 scale(1.2 m/s)도 낮춰서 시작한다.
+주의:
+- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`은 아직 Miru 차량 값 그대로다.
+  처음엔 바퀴를 띄운 상태에서 보정한다.
+- 안전 시작값만 미리 낮춰 두었다: `current_max` 40 A, `speed_min/max` ±15000 ERPM(약 3.5 m/s),
+  `joy_teleop.yaml` 조이스틱 최고 속도 0.8 m/s. 보정 후 속도를 올릴 때 함께 올린다.
+- 직진 거리 테스트(`speed_to_erpm_gain` 보정, bringup 실행 중 다른 터미널에서, 조이스틱 deadman 대기):
+  ```bash
+  ros2 run course_bringup straight_drive_test.py --ros-args -p distance:=5.0 -p speed:=1.0
+  ```
+  `새 gain = 기존 gain × odom 거리 / 줄자 거리`, 3회 평균.
 - `use_imu: true`. VESC가 `sensors/imu/raw`를 내지 않으면 `/odom`이 "Waiting for IMU message"에서
   멈추므로 `false`로 바꾼다.
 

@@ -13,11 +13,11 @@
     duty_cycle_min: 0.0
     duty_cycle_max: 0.0
     current_min: 0.0
-    current_max: 100.0
+    current_max: 40.0  # team_seven: 실측 전 시작값 (Miru 100.0). 보정 후 필요하면 올림
     brake_min: -20000.0
     brake_max: 200000.0
-    speed_min: -100000.0
-    speed_max: 100000.0
+    speed_min: -15000.0  # team_seven: 실측 전 시작값 (Miru -100000), gain 4204 기준 약 3.5 m/s
+    speed_max: 15000.0  # team_seven: 실측 전 시작값 (Miru 100000), gain 4204 기준 약 3.5 m/s
     position_min: 0.0
     position_max: 0.0
     servo_min: 0.235 #0.34 #0.40

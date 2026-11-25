@@ -10,3 +10,6 @@ __pycache__/
 
 *.bag
 *.db3
+
+# LibreOffice 잠금 파일
+.~lock.*#

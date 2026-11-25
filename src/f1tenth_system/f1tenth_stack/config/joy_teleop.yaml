@@ -37,7 +37,7 @@ joy_teleop:
       axis_mappings:
         drive-speed:
           axis: 1
-          scale: 1.2
+          scale: 0.8  # team_seven: 보정 전 수동 최고 속도 [m/s] (Miru 1.2)
           offset: 0.0
         drive-steering_angle:
           axis: 3
@@ -51,7 +51,7 @@ joy_teleop:
       axis_mappings:
         drive-speed:
           axis: 1
-          scale: 1.2
+          scale: 0.8  # team_seven: 보정 전 수동 최고 속도 [m/s] (Miru 1.2)
           offset: 0.0
         drive-steering_angle:
           axis: 3
