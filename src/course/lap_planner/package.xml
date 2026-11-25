@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>lap_planner</name>
+  <version>0.1.0</version>
+  <description>1바퀴 학습 → 2·3바퀴 반복: 1바퀴 주행 경로 기록, 1바퀴 끝에 지도 통로 안에서 SLSQP 최소 곡률 최적화, 2·3바퀴 Pure Pursuit 추종 + 안전 복귀. /repeat/drive, /repeat/active, /race/done</description>
+  <maintainer email="todo@todo.todo">team_seven</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>ackermann_msgs</exec_depend>
+  <exec_depend>geometry_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <exec_depend>python3-scipy</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
