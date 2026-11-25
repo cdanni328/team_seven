@@ -1,4 +1,4 @@
-"""mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive → /drive (하나만), /mode
+"""mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive (+ /repeat/drive, /repeat/active, /race/done) → /drive (하나만), /mode, /source
 /drive를 내보내는 노드는 이것 하나뿐이어야 한다 (ackermann_mux가 /teleop보다 낮은 우선순위로 받음)."""
 import time
 
@@ -21,6 +21,9 @@ class ModeManager(Node):
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
+        for n in ['use_repeat', 'repeat_in_lane', 'stop_on_done']:
+            kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
+        kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         self.p = Params(**kw)
         self.scan_timeout = float(self.declare_parameter('scan_timeout', 0.25).value)
 
@@ -28,17 +31,25 @@ class ModeManager(Node):
         self.scan, self.scan_t = None, -1e9
         self.duct, self.duct_t = None, -1e9
         self.lane, self.lane_t = None, -1e9
+        self.repeat, self.repeat_t = None, -1e9
         self.create_subscription(LaserScan, self.declare_parameter('scan_topic', '/scan').value,
                                  self.on_scan, qos_profile_sensor_data)
         self.create_subscription(AckermannDriveStamped, '/duct/drive', self.on_duct, 10)
         self.create_subscription(AckermannDriveStamped, '/lane/drive', self.on_lane, 10)
         self.create_subscription(Bool, '/lane/ok', self.on_lane_ok, 10)
+        self.create_subscription(AckermannDriveStamped, '/repeat/drive', self.on_repeat, 10)
+        self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
+        self.create_subscription(Bool, '/race/done', self.on_race_done, 10)
         self.pub = self.create_publisher(AckermannDriveStamped, '/drive', 10)
         self.mode_pub = self.create_publisher(String, '/mode', 10)
+        self.source_pub = self.create_publisher(String, '/source', 10)
+        self.last_source = None
         self.create_timer(1.0 / self.p.rate_hz, self.step)
         self.t0 = time.monotonic()
         self.count = 0
-        self.get_logger().info(f'mode_manager 시작: 처음 모드 {self.p.initial_mode}')
+        self.get_logger().info(
+            f'mode_manager 시작: 처음 모드 {self.p.initial_mode}, 반복 주행 {"사용" if self.p.use_repeat else "안 씀"}'
+            f'{" (LANE 포함)" if self.p.use_repeat and self.p.repeat_in_lane else ""}')
 
     def on_scan(self, msg):
         self.scan, self.scan_t = (list(msg.ranges), msg.angle_min, msg.angle_increment), time.monotonic()
@@ -52,12 +63,24 @@ class ModeManager(Node):
     def on_lane_ok(self, msg):
         self.logic.on_lane_ok(time.monotonic(), msg.data)
 
+    def on_repeat(self, msg):
+        self.repeat, self.repeat_t = (msg.drive.speed, msg.drive.steering_angle), time.monotonic()
+
+    def on_repeat_active(self, msg):
+        self.logic.on_repeat_active(time.monotonic(), msg.data)
+
+    def on_race_done(self, msg):
+        if msg.data and not self.logic.race_done:
+            self.get_logger().info('🏁 /race/done 수신' + (' → 정지' if self.p.stop_on_done else ' (stop_on_done=false, 계속 주행)'))
+        self.logic.on_race_done(msg.data)
+
     def step(self):
         now = time.monotonic()
         scan = self.scan if now - self.scan_t < self.scan_timeout else None
         duct = self.duct if now - self.duct_t < self.p.cmd_timeout else None
         lane = self.lane if now - self.lane_t < self.p.cmd_timeout else None
-        v, s, mode, switched = self.logic.step(now, scan, duct, lane)
+        repeat = self.repeat if now - self.repeat_t < self.p.cmd_timeout else None
+        v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat)
         out = AckermannDriveStamped()
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = 'base_link'
@@ -65,11 +88,17 @@ class ModeManager(Node):
         out.drive.steering_angle = float(s)
         self.pub.publish(out)
         self.mode_pub.publish(String(data=mode))
+        source = self.logic.source
+        self.source_pub.publish(String(data=source))
+        if source != self.last_source:
+            if self.last_source is not None:
+                self.get_logger().info(f'명령 출처: {self.last_source} → {source}  ({now - self.t0:.1f}초)')
+            self.last_source = source
         if switched:
             self.get_logger().info(f'🔀 {switched}  ({now - self.t0:.1f}초)')
         self.count += 1
         if self.count % int(self.p.rate_hz * 5) == 0:
-            self.get_logger().info(f'[{mode}] {v:4.2f} m/s {s:+5.2f} rad')
+            self.get_logger().info(f'[{mode}/{source}] {v:4.2f} m/s {s:+5.2f} rad')
 
 
 def main():

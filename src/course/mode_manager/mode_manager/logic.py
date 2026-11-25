@@ -7,7 +7,13 @@
 - lane_follower가 '놓침'(False)을 보내면 그 즉시 '차선이 안 보이는 중'으로 봄 (테이프가 끝나는 덕트 입구)
 - 조건이 hold 초(LANE→DUCT), hold_to_lane 초(DUCT→LANE) 이상 계속돼야 전환, 출발 직후 차선을 한 번도 못 봤으면 1초 대기
   → 덕트 출구에서 차선이 보이면 빨리 LANE으로 넘어가 차선을 넘지 않게
-- 전환 순간 휘청이지 않게 조향 변화량·가감속 제한, 선택된 명령이 끊기면 정지"""
+- 전환 순간 휘청이지 않게 조향 변화량·가감속 제한, 선택된 명령이 끊기면 정지
+
+반복 주행 추가 (구현명세서 8장, 기존 규칙은 그대로):
+- race_done이고 stop_on_done이면 목표 속도 0 (가감속 제한을 거쳐 감속), source 'stop'
+- use_repeat이고, repeat_active가 최근 repeat_trust 초 안에 true였고(가장 최근 값도 true),
+  repeat 명령이 끊기지 않았고, (DUCT 모드 또는 repeat_in_lane)이면 repeat 명령, source 'repeat'
+- 아니면 기존 규칙 (DUCT → duct 명령, LANE → lane 명령)"""
 import math
 
 
@@ -28,6 +34,10 @@ class Params:
         self.accel = 3.0                # 가감속 한계 [m/s^2]
         self.cmd_timeout = 0.25         # follower 명령이 이보다 오래되면 정지 [s]
         self.rate_hz = 40.0
+        self.use_repeat = False         # lap_planner 반복 주행 명령 사용 (프로파일 repeat에서 켬)
+        self.repeat_in_lane = False     # LANE 모드에서도 반복 주행 사용 (미션 규정 확인 전까지 false)
+        self.stop_on_done = True        # /race/done이면 정지
+        self.repeat_trust = 0.25        # 이 시간 안에 repeat_active가 true였으면 믿음 [s]
         for k, v in kw.items():
             if not hasattr(self, k):
                 raise ValueError(f'모르는 파라미터: {k}')
@@ -62,15 +72,28 @@ class ModeLogic:
         self.t_start = None
         self.speed = 0.0
         self.steer = 0.0
+        self.repeat_ok_t = -1e9
+        self.repeat_ok = False
+        self.race_done = False
+        self.source = 'lane' if self.mode == 'LANE' else 'duct'
+
+    def on_repeat_active(self, now, ok):
+        if ok:
+            self.repeat_ok_t = now
+        self.repeat_ok = bool(ok)
+
+    def on_race_done(self, done):
+        self.race_done = bool(done)
 
     def on_lane_ok(self, now, ok):
         if ok:
             self.lane_ok_t = now
         self.lane_lost = not ok
 
-    def step(self, now, scan, duct_cmd, lane_cmd):
+    def step(self, now, scan, duct_cmd, lane_cmd, repeat_cmd=None):
         """scan = (ranges, angle_min, angle_inc) 또는 None
-        duct_cmd / lane_cmd = (속도, 조향) 또는 None(끊김) → (속도, 조향, 모드, 전환 메시지)"""
+        duct_cmd / lane_cmd / repeat_cmd = (속도, 조향) 또는 None(끊김) → (속도, 조향, 모드, 전환 메시지)
+        고른 명령의 출처는 self.source ('duct' / 'lane' / 'repeat' / 'stop')"""
         p = self.p
         dt = 1.0 / p.rate_hz
         if self.t_start is None:
@@ -95,7 +118,15 @@ class ModeLogic:
             else:
                 self.pending_since = None
 
-        cmd = duct_cmd if self.mode == 'DUCT' else lane_cmd
+        repeat_ok = (p.use_repeat and self.repeat_ok and now - self.repeat_ok_t < p.repeat_trust
+                     and repeat_cmd is not None and (self.mode == 'DUCT' or p.repeat_in_lane))
+        if self.race_done and p.stop_on_done:
+            cmd, self.source = (0.0, self.steer), 'stop'
+        elif repeat_ok:
+            cmd, self.source = repeat_cmd, 'repeat'
+        else:
+            cmd = duct_cmd if self.mode == 'DUCT' else lane_cmd
+            self.source = 'duct' if self.mode == 'DUCT' else 'lane'
         v_t, s_t = cmd if cmd is not None else (0.0, self.steer)
         s_t = max(-p.max_steer, min(p.max_steer, s_t))
         ds = p.steer_rate * dt
