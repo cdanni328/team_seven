@@ -1,0 +1,13 @@
+# lane_scan_fusion 파라미터 (구현명세서 6.3)
+lane_scan_fusion:
+  ros__parameters:
+    scan_topic: /scan
+    left_topic: /lane/left_path
+    right_topic: /lane/right_path
+    out_topic: /scan_fused
+    odom_frame: odom
+    memory_radius: 4.0     # 차(LiDAR)에서 이보다 먼 기억 점은 지움 [m]
+    memory_age: 5.0        # 이보다 오래된 기억 점은 지움 [s]
+    grid: 0.05             # 기억 격자, 가상 점 하나의 폭 [m]
+    use_lane: true         # false면 /scan을 그대로 /scan_fused로 내보냄
+    tf_timeout: 0.05       # [s]

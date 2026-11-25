@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>lane_scan_fusion</name>
+  <version>0.1.0</version>
+  <description>카메라 차선 점을 odom 좌표로 기억해 LiDAR 스캔에 가상 벽으로 합친다. /scan + /lane/left_path, /lane/right_path → /scan_fused (slam_toolbox 입력)</description>
+  <maintainer email="todo@todo.todo">team_seven</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
