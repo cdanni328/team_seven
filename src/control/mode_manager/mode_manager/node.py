@@ -1,0 +1,137 @@
+"""mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive (+ /repeat/drive, /repeat/active, /race/done) → /drive (하나만), /mode, /source
+/drive를 내보내는 노드는 이것 하나뿐이어야 한다 (ackermann_mux가 /teleop보다 낮은 우선순위로 받음)."""
+import time
+
+import rclpy
+from ackermann_msgs.msg import AckermannDriveStamped
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import Bool, Float32, String
+
+from mode_manager.logic import ModeLogic, Params
+
+
+class ModeManager(Node):
+    def __init__(self):
+        super().__init__('mode_manager')
+        d = Params()
+        kw = {}
+        for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
+                  'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz']:
+            kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
+        kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
+        for n in ['use_repeat', 'repeat_in_lane', 'stop_on_done']:
+            kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
+        kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
+        kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()
+        if kw['lane_mode_command'] not in ('lane', 'duct'):
+            raise ValueError(f"lane_mode_command는 'lane' 또는 'duct' (받은 값: {kw['lane_mode_command']})")
+        self.p = Params(**kw)
+        self.scan_timeout = float(self.declare_parameter('scan_timeout', 0.25).value)
+        self.require_speed_limit = bool(self.declare_parameter('require_speed_limit', False).value)
+
+        self.logic = ModeLogic(self.p)
+        self.scan, self.scan_t = None, -1e9
+        self.duct, self.duct_t = None, -1e9
+        self.lane, self.lane_t = None, -1e9
+        self.repeat, self.repeat_t = None, -1e9
+        self.speed_limit, self.speed_limit_t = 0.0, -1e9
+        self.create_subscription(LaserScan, self.declare_parameter('scan_topic', '/scan').value,
+                                 self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(AckermannDriveStamped, '/duct/drive', self.on_duct, 10)
+        self.create_subscription(AckermannDriveStamped, '/lane/drive', self.on_lane, 10)
+        self.create_subscription(Bool, '/lane/ok', self.on_lane_ok, 10)
+        self.create_subscription(AckermannDriveStamped, '/repeat/drive', self.on_repeat, 10)
+        self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
+        self.create_subscription(Bool, '/race/done', self.on_race_done, 10)
+        if self.require_speed_limit:
+            self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
+        self.pub = self.create_publisher(AckermannDriveStamped, '/drive', 10)
+        self.mode_pub = self.create_publisher(String, '/mode', 10)
+        self.source_pub = self.create_publisher(String, '/source', 10)
+        self.last_source = None
+        self.create_timer(1.0 / self.p.rate_hz, self.step)
+        self.t0 = time.monotonic()
+        self.count = 0
+        self.get_logger().info(
+            f'mode_manager 시작: 처음 모드 {self.p.initial_mode}, 반복 주행 {"사용" if self.p.use_repeat else "안 씀"}'
+            f'{" (LANE 포함)" if self.p.use_repeat and self.p.repeat_in_lane else ""}, '
+            f'LANE 모드 명령 /{self.p.lane_mode_command}/drive')
+
+    def on_scan(self, msg):
+        self.scan, self.scan_t = (list(msg.ranges), msg.angle_min, msg.angle_increment), time.monotonic()
+
+    def on_speed_limit(self, msg):
+        self.speed_limit, self.speed_limit_t = max(0.0, float(msg.data)), time.monotonic()
+
+    def on_duct(self, msg):
+        self.duct, self.duct_t = (msg.drive.speed, msg.drive.steering_angle), time.monotonic()
+
+    def on_lane(self, msg):
+        self.lane, self.lane_t = (msg.drive.speed, msg.drive.steering_angle), time.monotonic()
+
+    def on_lane_ok(self, msg):
+        self.logic.on_lane_ok(time.monotonic(), msg.data)
+
+    def on_repeat(self, msg):
+        self.repeat, self.repeat_t = (msg.drive.speed, msg.drive.steering_angle), time.monotonic()
+
+    def on_repeat_active(self, msg):
+        self.logic.on_repeat_active(time.monotonic(), msg.data)
+
+    def on_race_done(self, msg):
+        if msg.data and not self.logic.race_done:
+            self.get_logger().info('🏁 /race/done 수신' + (' → 정지' if self.p.stop_on_done else ' (stop_on_done=false, 계속 주행)'))
+        self.logic.on_race_done(msg.data)
+
+    def step(self):
+        now = time.monotonic()
+        scan = self.scan if now - self.scan_t < self.scan_timeout else None
+        duct = self.duct if now - self.duct_t < self.p.cmd_timeout else None
+        lane = self.lane if now - self.lane_t < self.p.cmd_timeout else None
+        repeat = self.repeat if now - self.repeat_t < self.p.cmd_timeout else None
+        limit = None
+        if self.require_speed_limit:
+            limit = self.speed_limit if scan is not None and now - self.speed_limit_t < self.p.cmd_timeout else 0.0
+        v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit)
+        out = AckermannDriveStamped()
+        out.header.stamp = self.get_clock().now().to_msg()
+        out.header.frame_id = 'base_link'
+        out.drive.speed = float(v)
+        out.drive.steering_angle = float(s)
+        self.pub.publish(out)
+        self.mode_pub.publish(String(data=mode))
+        source = self.logic.source
+        self.source_pub.publish(String(data=source))
+        if source != self.last_source:
+            if self.last_source is not None:
+                self.get_logger().info(f'명령 출처: {self.last_source} → {source}  ({now - self.t0:.1f}초)')
+            self.last_source = source
+        if switched:
+            self.get_logger().info(f'🔀 {switched}  ({now - self.t0:.1f}초)')
+        self.count += 1
+        if self.count % int(self.p.rate_hz * 5) == 0:
+            self.get_logger().info(f'[{mode}/{source}] {v:4.2f} m/s {s:+5.2f} rad')
+
+
+def main():
+    rclpy.init()
+    node = ModeManager()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        try:
+            stop = AckermannDriveStamped()
+            stop.header.frame_id = 'base_link'
+            node.pub.publish(stop)          # 끌 때 정지 명령 한 번
+        except Exception:
+            pass
+        node.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    main()

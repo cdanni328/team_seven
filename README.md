@@ -20,25 +20,29 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 ```
 team_seven/
 ├── src/
-│   ├── f1tenth_system/        # Miru_reference에서 복사: VESC driver, ackermann_mux, joy_teleop, f1tenth_stack
-│   ├── common/f110_msgs/      # Miru_reference에서 복사: 공통 메시지
-│   ├── third_party/           # YDLIDAR 공식 코드 (colcon으로 같이 빌드, sudo 설치 불필요)
-│   │   ├── YDLidar-SDK/           # e008f32
-│   │   └── ydlidar_ros2_driver/   # humble 브랜치 4ef70d3 + 워크스페이스 빌드용 수정 (아래 참고)
-│   └── course/
-│       └── course_bringup/    # 신규: 센서 + 구동 bringup, RViz 설정
-│           ├── launch/sensors_launch.py   # LiDAR + 카메라 + TF (+ RViz)
-│           ├── launch/bringup_launch.py   # sensors + VESC + 조이스틱 + mux
-│           ├── config/ydlidar.yaml        # LiDAR IP·포트·주기
-│           ├── config/flir_camera.yaml    # 카메라 serial·해상도·포맷·노출
-│           └── rviz/sensors.rviz          # LiDAR 점 + 카메라 영상
+│   ├── camera_perception/lane_perception/  # HSV·BEV 차선 인식과 보정 도구
+│   ├── lidar_perception/lane_scan_fusion/  # LiDAR에 카메라 차선을 가상 벽으로 융합
+│   ├── planning/lap_planner/               # 1바퀴 학습과 반복 주행
+│   ├── control/
+│   │   ├── duct_follower/                  # LiDAR와 카메라의 공통 추종기
+│   │   ├── lane_follower/                  # 기존 카메라 제어기 단독 실행용
+│   │   └── mode_manager/                   # 구간 판단, 명령 선택, /drive 발행
+│   ├── f1tenth_system/
+│   │   ├── course_bringup/                 # 센서·구동·자율주행 launch, 프로파일, RViz
+│   │   ├── f1tenth_stack/
+│   │   ├── vesc/
+│   │   ├── ackermann_mux/
+│   │   └── teleop_tools/
+│   ├── course_sim/                         # 시뮬레이터와 트랙 RViz
+│   ├── common/f110_msgs/                    # 공용 메시지
+│   └── third_party/                        # YDLIDAR SDK와 ROS 드라이버
 ├── scripts/
 │   ├── install_deps.sh        # Jetson 의존성 설치
 │   └── udev/99-team-seven.rules
 └── docs/
 ```
 
-앞으로 추가할 패키지 (진행 계획서 3.6절): `gap_follower`, `lane_detector`, `lane_follower`, `mode_manager`, `lap_memory`.
+인지·판단 패키지 구현 상세는 [docs/구현명세서.md](docs/구현명세서.md), 제어는 [src/control/README.md](src/control/README.md).
 
 ## Jetson 최초 설정
 
@@ -108,7 +112,7 @@ Jetson에 모니터가 없으면 RViz는 노트북에서 띄운다 (같은 네�
 # Jetson
 ros2 launch course_bringup sensors_launch.py use_rviz:=false
 # 노트북
-rviz2 -d src/course/course_bringup/rviz/sensors.rviz
+rviz2 -d src/f1tenth_system/course_bringup/rviz/sensors.rviz
 ```
 원본 영상은 1280x720 컬러(약 83 MB/s)라 Wi-Fi로 보내면 느리다. 노트북에서는
 `ros2 run rqt_image_view rqt_image_view`에서 `/camera/image_raw/compressed`를 보는 것이 좋다.
@@ -147,15 +151,48 @@ VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는
 - `use_imu: true`. VESC가 `sensors/imu/raw`를 내지 않으면 `/odom`이 "Waiting for IMU message"에서
   멈추므로 `false`로 바꾼다.
 
+## 3단계: 자율주행 (시연)
+
+```bash
+ros2 launch course_bringup race_launch.py profile:=safe      # 1차 시도: 반응형 안전 프로파일
+ros2 launch course_bringup race_launch.py profile:=repeat    # 2차 시도: 1바퀴 학습 → 2·3바퀴 반복
+ros2 launch course_bringup race_launch.py profile:=fast      # repeat 검증이 안 됐을 때 2차 시도
+```
+
+- `bringup_launch.py`(센서·VESC·조이스틱·mux)와 `autonomy_launch.py`(인지·SLAM·경로 계획·공통 추종·명령 선택)를 함께 띄운다.
+- 공통 추종기 `duct_follower`는 카메라 중심선과 원본 LiDAR로 고른 통과 방향을 같은 Pure Pursuit로 추종한다.
+  카메라 차선 경계는 조향 검증에 쓰고, 융합 스캔은 SLAM과 차선 끝의 저속 연결에 쓴다.
+- 프로파일(`config/profiles/*.yaml`)은 노드별 속도·반복 주행 켜기만 덮어쓴다. 시연 현장에서는 코드가 아니라 `profile`만 바꾼다.
+- 3바퀴를 세고 1.5 m 더 달리면 `/race/done`으로 정지한다. 조이스틱은 언제나 우선.
+- RViz는 `use_rviz:=true` 또는 노트북에서 `rviz2 -d install/course_bringup/share/course_bringup/rviz/race.rviz`로 연다.
+  빨간 화살표는 현재 odom, 분홍색 선은 카메라 차선과 중심선, 연두색 점은 원본 LiDAR다.
+- 확인 토픽: `/mode`(DUCT/LANE), `/source`(duct/lane/repeat/stop), `/lap_planner/state`, `/lap`
+- 실차 전에: 카메라 `bev_calibrator`·`hsv_tuner`(lane_perception), 차폭·휠베이스·최대 조향각을 각 노드 yaml에.
+  경로 생성 기록은 `~/.ros/lap_planner/`에 남는다 (src/planning/lap_planner/README.md).
+
+## 시뮬레이션 (노트북, 차량 없이)
+
+```bash
+ros2 launch course_sim sim_launch.py                  # repeat 프로파일, RViz 두 창
+ros2 launch course_sim sim_launch.py profile:=safe box_seed:=7 odom_scale:=1.02 gyro_bias:=0.002
+```
+
+공지 트랙 모양에서 실제 자율주행 스택을 돌린다. `rviz_world` 창은 실제 트랙·차량·궤적(색 = 명령 출처),
+`rviz_vehicle` 창은 실차 화면(SLAM 지도가 실시간으로 그려짐). `ROS_LOCALHOST_ONLY=1`을 강제하므로 차량에 명령이 가지 않는다.
+자세한 내용은 [src/course_sim/README.md](src/course_sim/README.md).
+
 ## 차량 실측 후 수정할 곳
 
 | 항목 | 파일 |
 | --- | --- |
-| LiDAR·카메라 장착 위치 | `src/course/course_bringup/launch/sensors_launch.py` 상단 `LASER_TF`, `CAMERA_TF` |
-| LiDAR IP, 포트, 주기, 각도·거리 범위 | `src/course/course_bringup/config/ydlidar.yaml` |
-| 카메라 serial, 해상도, 포맷, 노출, 캘리브레이션 | `src/course/course_bringup/config/flir_camera.yaml` |
+| LiDAR·카메라 장착 위치 | `src/f1tenth_system/course_bringup/launch/sensors_launch.py` 상단 `LASER_TF`, `CAMERA_TF` |
+| LiDAR IP, 포트, 주기, 각도·거리 범위 | `src/f1tenth_system/course_bringup/config/ydlidar.yaml` |
+| 카메라 serial, 해상도, 포맷, 노출, 캘리브레이션 | `src/f1tenth_system/course_bringup/config/flir_camera.yaml` |
 | 속도·조향 보정, 전류 제한, IMU | `src/f1tenth_system/f1tenth_stack/config/vesc.yaml` |
 | 조이스틱 최대 속도·조향 | `src/f1tenth_system/f1tenth_stack/config/joy_teleop.yaml` |
+| 차선 폭, HSV 범위, ROI | `src/camera_perception/lane_perception/config/lane_perception.yaml` (`hsv_tuner`) |
+| 카메라 BEV homography | `src/camera_perception/lane_perception/config/bev_homography.yaml` (`bev_calibrator`) |
+| 차폭/2, 휠베이스, 최대 조향각, 반복 주행 속도 | `src/planning/lap_planner/config/lap_planner.yaml`, 공통 추종기와 모드 선택 yaml, `course_bringup/config/profiles/` |
 
 ## third_party 수정 내역
 

@@ -1,0 +1,11 @@
+# 1차 시도: 반응형 안전 프로파일 (구현명세서 9장). 실차 튜닝 전 시작값.
+# 노드 이름별 덮어쓰기: autonomy_launch.py가 각 노드 parameters 목록 마지막에 넣는다.
+duct_follower:
+  ros__parameters:
+    max_speed: 1.0
+mode_manager:
+  ros__parameters:
+    use_repeat: false
+lap_planner:
+  ros__parameters:
+    enable_repeat: false       # 기록·경로 생성·바퀴 세기·3바퀴 후 정지만

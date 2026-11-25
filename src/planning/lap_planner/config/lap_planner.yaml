@@ -1,0 +1,50 @@
+# lap_planner 파라미터 (구현명세서 7.2). '실측' 표시는 차량을 잰 뒤 바꾼다 (제어 3개 yaml과 같은 값으로).
+lap_planner:
+  ros__parameters:
+    enable_repeat: false        # 프로파일(repeat.yaml)에서 켬. false면 기록·경로 생성·바퀴 세기만
+    total_laps: 3               # 이 바퀴 수를 채우고 done_extra_distance만큼 더 달리면 /race/done = true
+    done_extra_distance: 1.5    # 결승선 초과 주행 [m]. 지도 좌표 출발선이 SLAM 오차만큼 어긋나도 결승선을 넘고 멈추게
+    start_speed: 0.3            # 이 속도(odom)를 넘으면 출발로 보고 출발선 저장 [m/s]
+    # 기록·바퀴
+    record_ds: 0.05             # [m]
+    min_lap_length: 15.0        # 이만큼 달린 뒤에만 출발선 통과를 바퀴로 셈 [m]
+    gate_half_width: 1.0        # 출발선 통과로 인정하는 옆 거리 [m]
+    # 경로 생성
+    map_wait: 2.5               # 출발선 통과 후 새 지도를 기다리는 최대 시간 [s]
+    use_graph: true             # 기준선을 slam_toolbox 그래프(지도와 같은 보정 위치)로. 못 받으면 TF 기록 경로
+    graph_topic: /slam_toolbox/graph_visualization
+    debug_dir: ~/.ros/lap_planner   # 경로 생성 입력·결과(npz) 저장 위치. 빈 문자열이면 저장 안 함
+    seam_len: 1.5               # 이음매 섞는 길이 [m]
+    opt_ds: 0.2                 # 최적화 점 간격 [m]
+    car_half_width: 0.15        # 실측 차폭 / 2 [m]
+    safety_margin: 0.10         # margin = car_half_width + safety_margin [m]
+    max_corridor: 1.5           # [m]
+    w_dev: 0.001                # 기준선(1바퀴 경로)에서 멀어지는 것에 대한 벌점. 키우면 1바퀴 경로에 가깝게
+    opt_timeout: 3.0            # [s]
+    # 속도 프로파일
+    v_cap: 1.5                  # 반복 주행 최고속도 [m/s] (프로파일에서 바꿈)
+    a_lat: 3.0                  # 횡가속도 한계 [m/s^2], 실측 (원 주행 미끄러짐)
+    a_acc: 2.0                  # [m/s^2]
+    a_dec: 3.0                  # [m/s^2]
+    v_min_repeat: 0.8           # [m/s]
+    # 추종 (제어 노드와 같은 값)
+    wheelbase: 0.33             # 실측
+    max_steer: 0.4              # 실측
+    predict_t: 0.1              # 지연 보상 [s]
+    q_l1: 0.5
+    m_l1: 0.3
+    l1_min: 0.5
+    l1_max: 2.0
+    rate_hz: 40.0
+    # 안전 복귀 (하나라도 해당하면 반응형으로)
+    tf_max_age: 0.2             # [s]
+    max_lateral: 0.30           # [m]
+    max_heading_deg: 35.0       # [deg]
+    max_jump: 0.30              # [m]
+    obstacle_min_points: 3      # 경로 앞 0.3~2.0 m, 경로에서 car_half_width + 0.05 안의 스캔 점 수
+    obstacle_known_tol: 0.10    # 1바퀴 지도의 벽·박스에서 이 거리 안의 점은 '이미 아는 물체'로 보고 세지 않음 [m]
+    reengage_time: 1.0          # 다시 쓰려면 이 시간 연속 정상 [s]
+    reengage_lateral: 0.25      # 그리고 횡오차가 이보다 작아야 함 [m] (명세서 0.15, 시뮬레이션 근거로 완화)
+    map_frame: map
+    base_frame: base_link
+    scan_topic: /scan

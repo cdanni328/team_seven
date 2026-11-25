@@ -1,0 +1,81 @@
+# slam_toolbox (apt ros-humble-slam-toolbox 2.6) online async 설정. 구현명세서 7.1.
+# 출발점: slam_toolbox 기본 mapper_params_online_async.yaml (= Miru_reference 설정, restamp_tf 제외 — 2.6에 없음)
+# 바꾼 값은 '# team_seven:' 주석.
+slam_toolbox:
+  ros__parameters:
+
+    # Plugin params
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: None
+
+    # ROS Parameters
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link            # team_seven: 이 차량은 base_footprint가 없음
+    scan_topic: /scan_fused          # team_seven: LiDAR + 카메라 차선 가상 벽 (lane_scan_fusion)
+    use_map_saver: false             # team_seven: 사람 조작 없음
+    mode: mapping                    # 2·3바퀴 위치추정도 mapping 모드 그대로 (MCL로 바꾸지 않음)
+
+    debug_logging: false
+    throttle_scans: 1
+    transform_publish_period: 0.02   # map → odom TF 주기 [s]
+    map_update_interval: 1.0         # team_seven: 5.0 → 1.0, 1바퀴 끝에 최신 지도를 빨리 받기 위해
+    resolution: 0.05
+    min_laser_range: 0.06            # team_seven: 0.0 → 0.06 (YDLIDAR 무효 측정값 0 제외. range_min 0.05보다 살짝 크게 — 같으면 float 오차로 경고)
+    max_laser_range: 6.0             # team_seven: 20 → 6, 먼 로비 벽 빔이 차선 칸을 덮어쓰는 것을 줄임
+    minimum_time_interval: 0.1       # team_seven: 0.5 → 0.1
+    transform_timeout: 0.2
+    tf_buffer_duration: 30.
+    stack_size_to_use: 40000000
+    enable_interactive_mode: false   # team_seven: 사람 조작 없음
+
+    # General Parameters
+    use_scan_matching: true
+    use_scan_barycenter: true
+    minimum_travel_distance: 0.2     # team_seven: 0.5 → 0.2, 짧은 트랙에서 노드를 촘촘히
+    minimum_travel_heading: 0.15     # team_seven: 0.5 → 0.15
+    scan_buffer_size: 10
+    scan_buffer_maximum_scan_distance: 10.0
+    link_match_minimum_response_fine: 0.1
+    link_scan_maximum_distance: 1.5
+    loop_search_maximum_distance: 3.0
+    do_loop_closing: true
+    loop_match_minimum_chain_size: 10
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.35
+    loop_match_minimum_response_fine: 0.45
+
+    # team_seven: odom 신뢰 강화 (아래 5개 값). 덕트 직선·차선 구간은 평행한 벽만 보여 진행 방향 특징이 없다.
+    # 기본값이면 odom에서 0.25 m 벗어난 후보도 벌점이 2.5%뿐이라, 스캔 매칭이 통로를 따라 미끄러져 지도가
+    # 짧아진다. 합성 트랙 폐루프 시뮬레이션(1바퀴, 속도 오차 +2% · 자이로 바이어스 0.002 rad/s):
+    #   기본값: 1바퀴 28.2 m (실제 31.7), 박스 위치 오차 최대 0.9 m, 벽이 두 겹으로 번짐
+    #   아래 값: 1바퀴 30.9 m, 박스 위치 오차 최대 0.29 m (odom 오차 0이면 0.07 m)
+    # 전제: odom이 보정되어 있어야 한다 (계획서 4.2, 직진 거리 오차 3% 이내). 실차에서 지도가 odom 오차로
+    # 휘면 괄호 안 기본값 쪽으로 단계적으로 되돌린다.
+    # Correlation Parameters - Correlation Parameters
+    correlation_search_space_dimension: 0.1   # team_seven: 0.5 → 0.1 (odom 신뢰 강화, 위 설명)
+    correlation_search_space_resolution: 0.01
+    correlation_search_space_smear_deviation: 0.1
+
+    # Correlation Parameters - Loop Closure Parameters
+    loop_search_space_dimension: 8.0
+    loop_search_space_resolution: 0.05
+    loop_search_space_smear_deviation: 0.03
+
+    # Scan Matcher Parameters
+    distance_variance_penalty: 0.01   # team_seven: 0.5 → 0.01 (odom 신뢰 강화, 위 설명)
+    angle_variance_penalty: 0.05   # team_seven: 1.0 → 0.05 (odom 신뢰 강화, 위 설명)
+    fine_search_angle_offset: 0.00349
+    coarse_search_angle_offset: 0.349
+    coarse_angle_resolution: 0.0349
+    minimum_angle_penalty: 0.2   # team_seven: 0.9 → 0.2 (odom 신뢰 강화, 위 설명)
+    minimum_distance_penalty: 0.05   # team_seven: 0.5 → 0.05 (odom 신뢰 강화, 위 설명)
+    use_response_expansion: true
+    # 지도 칸은 빔이 min_pass_through번 이상 지나가고, 그중 occupancy_threshold 비율 이상 맞으면 점유.
+    # 0.1이면 차선 칸이 가끔 '지나감'으로 덮여도 점유로 남는다 (기본값 유지).
+    min_pass_through: 2
+    occupancy_threshold: 0.1

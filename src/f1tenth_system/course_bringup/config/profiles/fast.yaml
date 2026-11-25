@@ -1,0 +1,10 @@
+# 반응형 고속 프로파일: repeat 검증이 안 됐을 때 2차 시도용 (구현명세서 9장). 실차 튜닝 전 시작값.
+duct_follower:
+  ros__parameters:
+    max_speed: 1.5
+mode_manager:
+  ros__parameters:
+    use_repeat: false
+lap_planner:
+  ros__parameters:
+    enable_repeat: false
