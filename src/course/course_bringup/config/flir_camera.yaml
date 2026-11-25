@@ -28,8 +28,19 @@
     buffer_queue_size: 10
     trigger_mode: 'Off'
 
-    # 연결 확인 단계이므로 자동 노출/게인. 차선 인식 단계에서는 트랙 조명에 맞춰
-    # exposure_auto: 'Off', exposure_time: <us> 로 고정한다. (값은 대소문자 구분: 'Off')
+    # 연결 확인 단계이므로 자동 노출/게인. 차선 인식 단계에서는 트랙 조명에 맞춰 수동 고정한다
+    # (자동이면 조명에 따라 노란색 HSV 값이 바뀜). 값은 대소문자 구분: 'Off'.
+    # 이름은 spinnaker_camera_driver humble 의 config/blackfly_s.yaml 기준:
+    #   exposure_auto (enum) / exposure_time (float, AcquisitionControl/ExposureTime, 단위 us)
+    #   gain_auto (enum)     / gain (float, AnalogControl/Gain, 단위 dB)
+    # 예시 (현장에서 hsv_tuner로 마스크를 보며 값을 정한다):
+    #   exposure_auto: 'Off'
+    #   exposure_time: 8000.0
+    #   gain_auto: 'Off'
+    #   gain: 6.0
+    # 주의: blackfly_s.yaml 에는 화이트밸런스(BalanceWhiteAuto) 항목이 없어 이 파일로는 고정할 수 없다.
+    #       색이 흔들리면 SpinView 로 카메라에 화이트밸런스를 고정 저장(User Set)한다.
+    # 확인: Jetson 의 /opt/ros/humble/share/spinnaker_camera_driver/config/blackfly_s.yaml
     gain_auto: 'Continuous'
     exposure_auto: 'Continuous'
 

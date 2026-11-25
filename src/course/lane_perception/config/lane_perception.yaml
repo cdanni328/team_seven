@@ -1,0 +1,26 @@
+# lane_perception 파라미터 (구현명세서 6.1). 현장에서 바꿀 값: lane_width, HSV 범위, roi_top_ratio.
+#   HSV 범위:   ros2 run lane_perception hsv_tuner   (bag 재생하며)
+#   homography: ros2 run lane_perception bev_calibrator  → config/bev_homography.yaml
+lane_perception:
+  ros__parameters:
+    image_topic: /camera/image_raw
+    mask_backend: hsv          # hsv / yolo (yolo는 구현명세서 6.2, P7 단계)
+    process_width: 640         # 처리 해상도 가로 [px] (비율 유지). bev_homography.yaml과 같아야 함
+    roi_top_ratio: 0.45        # 화면 위에서 이 비율 아래부터 사용. 시작 로그의 'ROI 위쪽 = 정면 X m'가 3 m 정도가 되게
+    h_min: 18                  # OpenCV HSV, H 0~179. 주황 박스(H 5~17)를 거르려고 18 이상
+    h_max: 35
+    s_min: 80
+    s_max: 255
+    v_min: 80
+    v_max: 255
+    homography_file: config/bev_homography.yaml   # 상대 경로면 패키지 share 기준
+    pixel_stride: 2            # 마스크 픽셀을 이 간격으로 샘플링
+    x_min: 0.3                 # 쓸 바닥 점 범위 [m]
+    x_max: 3.0
+    y_max: 1.5
+    min_blob_points: 30        # 형태 필터
+    min_elongation: 3.0
+    lane_width: 0.8            # [m] 현장 실측으로 교체 (테이프 안쪽 간격)
+    x_start: 0.3               # 중심선 시작 [m]
+    ds: 0.1                    # 중심선 점 간격 [m]
+    debug_rate_hz: 5.0         # 디버그 이미지 발행 주기, 0이면 끔
