@@ -2,7 +2,7 @@
 
 active = false가 되는 조건 (하나라도):
   TF가 오래됨, 횡오차 > max_lateral, 방향 차이 > max_heading_deg, 연속 두 주기 pose 점프 > max_jump,
-  경로 앞 obstacle_s0~s1 구간에서 경로 횡거리 < car_half_width + obstacle_margin 인 스캔 점 ≥ obstacle_min_points
+  경로 위 장애물, 관측 차선 경계 여유 부족, 카메라 구간에서 확인할 차선 경계 없음
 다시 active = true: 모든 조건이 reengage_time 연속 정상이고 |횡오차| < reengage_lateral.
 처음 REPEAT에 들어갈 때도 같은 재진입 규칙을 쓴다.
 
@@ -28,6 +28,7 @@ class TrackerParams:
         self.speed_lookahead = 0.5       # 이 거리 앞까지 속도 프로파일 최솟값 [m]
         self.search_window = 40          # 가장 가까운 점은 직전 인덱스 ±이 범위에서만
         self.car_half_width = 0.15
+        self.lane_margin = 0.25
         self.tf_max_age = 0.2
         self.max_lateral = 0.30
         self.max_heading_deg = 35.0
@@ -59,6 +60,36 @@ def predict_pose(x, y, yaw, v, steer, t, wheelbase, steps=5):
         y += v * math.sin(yaw) * dt
         yaw += v / wheelbase * math.tan(steer) * dt
     return x, y, yaw
+
+
+def lane_check(edges, required, speed, steer, command_speed, command_steer, p):
+    """차 기준 차선 경계와 지연 보상한 전·후륜 궤적의 횡간격을 비교한다."""
+    if not edges:
+        return '차선 경계 미확인' if required else ''
+
+    x0, y0, yaw = predict_pose(0.0, 0.0, 0.0, speed, steer, p.predict_t, p.wheelbase)
+    horizon = max(0.8, 0.8 * max(abs(speed), command_speed))
+    distance = np.linspace(0.0, horizon, 13)
+    curvature = math.tan(command_steer) / p.wheelbase
+    turn = curvature * distance
+    # 직선(curvature=0)에서도 유효한 원호 좌표. 앞바퀴 쪽 궤적도 같은 경계와 비교한다.
+    arc_x = distance * np.sinc(turn / np.pi)
+    arc_y = distance * np.sin(turn / 2.0) * np.sinc(turn / (2.0 * np.pi))
+    c, s = math.cos(yaw), math.sin(yaw)
+    rear_x = x0 + c * arc_x - s * arc_y
+    rear_y = y0 + s * arc_x + c * arc_y
+    xs = np.concatenate((rear_x, rear_x + p.wheelbase * np.cos(yaw + turn)))
+    ys = np.concatenate((rear_y, rear_y + p.wheelbase * np.sin(yaw + turn)))
+    checked = False
+    for side, points in edges:
+        edge_y = np.interp(xs, points[:, 0], points[:, 1], left=np.nan, right=np.nan)
+        clearance = side * (edge_y - ys)
+        valid = np.isfinite(clearance)
+        if valid.any():
+            checked = True
+            if np.min(clearance[valid]) < p.lane_margin:
+                return '카메라 차선 경계 여유 부족'
+    return '차선 경계 미확인' if required and not checked else ''
 
 
 class PathTracker:
@@ -143,7 +174,7 @@ class PathTracker:
         return int(np.count_nonzero(dist < self.p.car_half_width + self.p.obstacle_margin))
 
     # ---------------------------------------------------------------- 한 주기
-    def step(self, now, x, y, yaw, v, steer, tf_age, scan_xy=None):
+    def step(self, now, x, y, yaw, v, steer, tf_age, scan_xy=None, lane_edges=(), lane_required=False):
         """→ (속도, 조향, active, 이유, 상태가 바뀌었는지)."""
         p = self.p
         jump = 0.0 if self.last_xy is None else math.hypot(x - self.last_xy[0], y - self.last_xy[1])
@@ -180,6 +211,9 @@ class PathTracker:
         n_obs = self.obstacle_points(scan_xy, s_now)
         if n_obs >= p.obstacle_min_points:
             reasons.append(f'경로 위 장애물 점 {n_obs}개')
+        lane_reason = lane_check(lane_edges, lane_required, v, steer, speed_cmd, steer_cmd, p)
+        if lane_reason:
+            reasons.append(lane_reason)
 
         changed = False
         if self.active:

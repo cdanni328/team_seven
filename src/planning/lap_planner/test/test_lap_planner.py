@@ -13,13 +13,13 @@ import synthetic as syn  # noqa: E402
 
 from lap_planner.build import BuildError, BuildParams, build_repeat_path  # noqa: E402
 from lap_planner.corridor import GridMap, corridor_bounds, fix_reference  # noqa: E402
-from lap_planner.fsm import BUILD, DONE, FAILED, RECORD, RECORD_ONLY, REPEAT, LapFSM  # noqa: E402
+from lap_planner.fsm import BUILD, FAILED, RECORD, RECORD_ONLY, REPEAT, LapFSM  # noqa: E402
 from lap_planner.optimizer import curvature_cost, optimize_offsets  # noqa: E402
 from lap_planner.recorder import LapRecorder  # noqa: E402
 from lap_planner.reference import (close_loop, lap_from_graph, normals_closed, resample_closed,  # noqa: E402
                                    smooth_closed)
 from lap_planner.speed import curvature_closed, speed_profile  # noqa: E402
-from lap_planner.tracker import PathTracker, TrackerParams  # noqa: E402
+from lap_planner.tracker import PathTracker, TrackerParams, lane_check  # noqa: E402
 
 MARGIN = 0.25
 
@@ -291,6 +291,26 @@ def test_tracker_lateral_error_deactivates_and_steers_back():
     assert s < 0.0                                       # 왼쪽으로 벗어났으면 오른쪽으로 조향
 
 
+def test_camera_boundary_blocks_repeat_until_clear_for_one_second():
+    tr = straight_tracker()
+    tr.active = True
+    close_right = ((-1, np.array([[0.3, -0.20], [2.0, -0.20]])),)
+    clear_right = ((-1, np.array([[0.3, -0.40], [2.0, -0.40]])),)
+    _, _, active, reason, changed = tr.step(0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, lane_edges=close_right)
+    assert not active and changed and '경계 여유 부족' in reason
+    for t, expected in ((0.1, False), (0.9, False), (1.2, True)):
+        assert tr.step(t, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, lane_edges=clear_right, lane_required=True)[2] == expected
+    _, _, active, reason, _ = tr.step(1.3, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, lane_required=True)
+    assert not active and '경계 미확인' in reason
+
+
+def test_camera_boundary_checks_steering_ahead_of_current_position():
+    edges = ((1, np.array([[0.3, 0.50], [2.0, 0.50]])),)
+    p = TrackerParams()
+    assert not lane_check(edges, True, 1.0, 0.0, 1.5, 0.0, p)
+    assert '경계 여유 부족' in lane_check(edges, True, 1.0, 0.0, 1.5, 0.25, p)
+
+
 def test_tracker_obstacle_on_path_deactivates_then_recovers():
     tr = straight_tracker()
     tr.active = True
@@ -367,7 +387,7 @@ def test_tracker_speed_uses_minimum_ahead():
 
 # ------------------------------------------------------------------ fsm
 def test_fsm_repeat_flow():
-    f = LapFSM(enable_repeat=True, total_laps=3)
+    f = LapFSM(enable_repeat=True)
     assert f.should_start(0.5)
     f.started()
     assert f.state == RECORD
@@ -375,22 +395,23 @@ def test_fsm_repeat_flow():
     assert f.state == BUILD
     f.build_finished(True)
     assert f.state == REPEAT
-    f.lap_completed(2)
-    assert f.state == REPEAT
-    f.lap_completed(3)
-    assert f.state == DONE and f.done
+    for lap in (2, 3, 4):
+        assert not f.lap_completed(lap)
+        assert f.state == REPEAT
 
 
 def test_fsm_record_only_and_failed():
-    f = LapFSM(enable_repeat=False, total_laps=3)
+    f = LapFSM(enable_repeat=False)
     f.started()
     f.lap_completed(1)
     f.build_finished(True)
     assert f.state == RECORD_ONLY
-    g = LapFSM(enable_repeat=True, total_laps=3)
+    assert not f.lap_completed(3)
+    assert f.state == RECORD_ONLY
+    g = LapFSM(enable_repeat=True)
     g.started()
     g.lap_completed(1)
     g.build_finished(False)
     assert g.state == FAILED
-    g.lap_completed(3)
-    assert g.state == DONE
+    assert not g.lap_completed(3)
+    assert g.state == FAILED

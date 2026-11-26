@@ -2,17 +2,13 @@
 lap_planner:
   ros__parameters:
     enable_repeat: false        # 프로파일(repeat.yaml)에서 켬. false면 기록·경로 생성·바퀴 세기만
-    total_laps: 3               # 이 바퀴 수를 채우고 done_extra_distance만큼 더 달리면 /race/done = true
-    done_extra_distance: 1.5    # 결승선 초과 주행 [m]. 지도 좌표 출발선이 SLAM 오차만큼 어긋나도 결승선을 넘고 멈추게
     start_speed: 0.3            # 이 속도(odom)를 넘으면 출발로 보고 출발선 저장 [m/s]
     # 기록·바퀴
     record_ds: 0.05             # [m]
     min_lap_length: 15.0        # 이만큼 달린 뒤에만 출발선 통과를 바퀴로 셈 [m]
     gate_half_width: 1.0        # 출발선 통과로 인정하는 옆 거리 [m]
     # 경로 생성
-    map_wait: 2.5               # 출발선 통과 후 새 지도를 기다리는 최대 시간 [s]
-    use_graph: true             # 기준선을 slam_toolbox 그래프(지도와 같은 보정 위치)로. 못 받으면 TF 기록 경로
-    graph_topic: /slam_toolbox/graph_visualization
+    map_wait: 3.0               # 첫 바퀴 뒤 확정 지도와 보정한 경로를 기다리는 시간 [s]
     debug_dir: ~/.ros/lap_planner   # 경로 생성 입력·결과(npz) 저장 위치. 빈 문자열이면 저장 안 함
     seam_len: 1.5               # 이음매 섞는 길이 [m]
     opt_ds: 0.2                 # 최적화 점 간격 [m]
@@ -38,6 +34,7 @@ lap_planner:
     rate_hz: 40.0
     # 안전 복귀 (하나라도 해당하면 반응형으로)
     tf_max_age: 0.2             # [s]
+    lane_path_timeout: 0.25     # 좌·우 카메라 경계의 최대 나이 [s]
     max_lateral: 0.30           # [m]
     max_heading_deg: 35.0       # [deg]
     max_jump: 0.30              # [m]

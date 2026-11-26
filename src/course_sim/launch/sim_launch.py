@@ -6,6 +6,7 @@
   ros2 launch course_sim sim_launch.py odom_scale:=1.02 gyro_bias:=0.002   # odom 오차
   ros2 launch course_sim sim_launch.py pipe_gap:=0.0        # 테이프 끝과 파이프를 딱 붙임 (기본 0.3 m 간격)
   ros2 launch course_sim sim_launch.py use_autonomy:=false  # 시뮬레이터 + RViz만 (주행은 다른 터미널에서 autonomy_launch.py)
+  ros2 launch course_sim sim_launch.py wait_for_pose:=true  # rviz_world에서 초기 위치와 방향을 지정한 뒤 출발
 
 RViz 창 1 (world.rviz): 실제 트랙·차량·궤적 (시뮬레이터만 아는 실제 위치)
 RViz 창 2 (course_bringup race.rviz): 실차에서 보는 화면 — SLAM 지도, 스캔, 1바퀴 기록, 반복 경로
@@ -34,6 +35,8 @@ def generate_launch_description():
         DeclareLaunchArgument('use_rviz', default_value='true'),
         DeclareLaunchArgument('use_autonomy', default_value='true',
                               description='false면 자율주행 스택을 띄우지 않음 (다른 터미널에서 autonomy_launch.py)'),
+        DeclareLaunchArgument('wait_for_pose', default_value='false',
+                              description='true면 RViz 2D Pose Estimate로 초기 자세를 지정할 때까지 대기'),
         DeclareLaunchArgument('pipe_gap', default_value='0.3',
                               description='노란 테이프 끝과 덕트 파이프 시작 사이 간격 [m]'),
         DeclareLaunchArgument('cam_start', default_value='-2.0',
@@ -49,6 +52,7 @@ def generate_launch_description():
             condition=IfCondition(lc('use_autonomy'))),
         Node(package='course_sim', executable='course_sim_node', name='course_sim', output='screen',
              parameters=[{
+                 'wait_for_pose': ParameterValue(lc('wait_for_pose'), value_type=bool),
                  'pipe_gap': ParameterValue(lc('pipe_gap'), value_type=float),
                  'cam_start': ParameterValue(lc('cam_start'), value_type=float),
                  'cam_end': ParameterValue(lc('cam_end'), value_type=float),

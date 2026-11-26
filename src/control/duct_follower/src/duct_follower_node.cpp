@@ -1,4 +1,4 @@
-// 원본 LiDAR의 빈 공간과 카메라 중심선을 같은 Pure Pursuit로 추종한다.
+// 차선 가상 벽과 LiDAR 실측 벽을 융합한 스캔으로 통과 방향을 고른다.
 // /drive(mode_manager 최종 출력)를 구독해서 현재 속도와 '아직 바퀴에 도착 안 한 명령'을 알아낸다 (지연 보상).
 #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
 #include <geometry_msgs/msg/point.hpp>
@@ -56,25 +56,22 @@ public:
     predict_t_ = declare_parameter("predict_t", 0.1);
     scan_timeout_ = declare_parameter("scan_timeout", 0.25);
     const auto scan_topic = declare_parameter<std::string>("scan_topic", "/scan");
-    const auto fused_topic = declare_parameter<std::string>("fused_scan_topic", "/scan_fused");
+    const auto fused_topic = declare_parameter<std::string>("fused_scan_topic", scan_topic);
     lane_timeout_ = declare_parameter("lane_timeout", 0.25);
     lane_min_path_ = declare_parameter("lane_min_path", 1.0);
-    lane_transition_speed_ = declare_parameter("lane_transition_speed", 0.65);
     const auto drive_feedback_topic = declare_parameter<std::string>("drive_feedback_topic", "/drive");
     const auto out_topic = declare_parameter<std::string>("out_topic", "/duct/drive");
 
     scan_sub_ = create_subscription<LaserScan>(
       scan_topic, rclcpp::SensorDataQoS(),
       [this](LaserScan::ConstSharedPtr msg) {scan_ = msg;});
-    fused_sub_ = create_subscription<LaserScan>(
-      fused_topic, rclcpp::SensorDataQoS(),
-      [this](LaserScan::ConstSharedPtr msg) {fused_ = msg;});
+    if (fused_topic != scan_topic) {
+      fused_sub_ = create_subscription<LaserScan>(
+        fused_topic, rclcpp::SensorDataQoS(),
+        [this](LaserScan::ConstSharedPtr msg) {fused_ = msg;});
+    }
     center_sub_ = create_subscription<Path>(
       "/lane/center_path", 10, [this](Path::ConstSharedPtr msg) {center_ = msg;});
-    left_sub_ = create_subscription<Path>(
-      "/lane/left_path", 10, [this](Path::ConstSharedPtr msg) {left_ = msg;});
-    right_sub_ = create_subscription<Path>(
-      "/lane/right_path", 10, [this](Path::ConstSharedPtr msg) {right_ = msg;});
     drive_sub_ = create_subscription<AckermannDriveStamped>(
       drive_feedback_topic, 10,
       [this](AckermannDriveStamped::ConstSharedPtr msg) {
@@ -83,7 +80,6 @@ public:
           now_s(), std::make_pair(static_cast<double>(msg->drive.speed), static_cast<double>(msg->drive.steering_angle)));
       });
     pub_ = create_publisher<AckermannDriveStamped>(out_topic, 10);
-    lane_pub_ = create_publisher<AckermannDriveStamped>("/lane/drive", 10);
     lane_ok_pub_ = create_publisher<std_msgs::msg::Bool>("/lane/ok", 10);
     limit_pub_ = create_publisher<std_msgs::msg::Float32>("/control/speed_limit", 10);
     marker_pub_ = create_publisher<Marker>("/duct/target", 10);
@@ -130,59 +126,24 @@ private:
     return duct_follower::future_scan(ranges, scan.angle_min, scan.angle_increment, motion);
   }
 
-  std::vector<duct_follower::Point> camera_points(
-    const Path::ConstSharedPtr & path, double t, const duct_follower::Motion & motion) const
+  bool lane_visible(double t, const duct_follower::Motion & motion) const
   {
-    std::vector<duct_follower::Point> result;
-    if (!path || path->header.frame_id != "base_link" ||
-      !fresh(path->header.stamp, t, lane_timeout_))
+    if (!center_ || center_->header.frame_id != "base_link" ||
+      !fresh(center_->header.stamp, t, lane_timeout_))
     {
-      return result;
+      return false;
     }
     const double c = std::cos(motion.dyaw), s = std::sin(motion.dyaw);
-    for (const auto & pose : path->poses) {
+    for (const auto & pose : center_->poses) {
       const double dx = pose.pose.position.x - motion.dx;
       const double dy = pose.pose.position.y - motion.dy;
       const double x = c * dx + s * dy, y = -s * dx + c * dy;
-      if (x > 0.05 && std::hypot(x, y) <= 3.0) {
-        result.push_back({x, y});
+      const double distance = std::hypot(x, y);
+      if (x > 0.05 && distance >= lane_min_path_ && distance <= 3.0) {
+        return true;
       }
     }
-    return result;
-  }
-
-  duct_follower::Command lane_command(
-    double t, const duct_follower::Motion & motion, const std::vector<duct_follower::Point> & points,
-    const std::vector<float> & ranges, bool lane_ok) const
-  {
-    if (lane_ok) {
-      const double l1 = duct_follower::lookahead(speed_now_, p_);
-      const auto target = *std::min_element(points.begin(), points.end(), [l1](auto a, auto b) {
-        return std::abs(std::hypot(a.x, a.y) - l1) < std::abs(std::hypot(b.x, b.y) - l1);
-      });
-      auto cmd = duct_follower::pursue(target, points.back(), p_);
-      const auto left = camera_points(left_, t, motion);
-      const auto right = camera_points(right_, t, motion);
-      const double k = std::tan(cmd.steering) / p_.wheelbase;
-      if (!duct_follower::inside_lane(target.x, k, left, right, p_.car_half_w)) {
-        cmd.speed = 0.0;
-      }
-      return cmd;
-    }
-
-    // 차선 끝에서는 양옆에 실제 벽이나 가상 벽이 보일 때만 통로를 따라 저속으로 연결한다.
-    const bool use_fused = scan_ready(fused_, t) && scan_->header.frame_id == fused_->header.frame_id;
-    const auto & scan = use_fused ? *fused_ : *scan_;
-    const auto guide = use_fused ? corrected_scan(scan, motion) : ranges;
-    if (!duct_follower::has_forward_corridor(guide, scan.angle_min, scan.angle_increment)) {
-      return {};
-    }
-    const auto gap = duct_follower::plan(guide, scan.angle_min, scan.angle_increment, p_);
-    auto cmd = duct_follower::follow_gap(gap, speed_now_, p_);
-    cmd.speed = std::min({
-      cmd.speed, lane_transition_speed_,
-      duct_follower::obstacle_speed_limit(guide, scan.angle_min, scan.angle_increment, p_)});
-    return cmd;
+    return false;
   }
 
   rcl_interfaces::msg::SetParametersResult on_params(const std::vector<rclcpp::Parameter> & params)
@@ -225,29 +186,36 @@ private:
       motion = duct_follower::integrate(cmds, 1.0 / rate_hz_, p_.wheelbase);
     }
 
-    const auto center = camera_points(center_, t, motion);
     std_msgs::msg::Bool lane_ok;
-    lane_ok.data = !center.empty() && std::hypot(center.back().x, center.back().y) >= lane_min_path_;
+    lane_ok.data = lane_visible(t, motion);
     lane_ok_pub_->publish(lane_ok);
 
-    duct_follower::Command cmd, lane;
+    duct_follower::Command cmd;
     double raw_limit = 0.0;
     if (scan_ready(scan_, t)) {
       const auto ranges = corrected_scan(*scan_, motion);
       raw_limit = duct_follower::obstacle_speed_limit(
         ranges, scan_->angle_min, scan_->angle_increment, p_);
-      if (raw_limit > 0.0) {
-        const auto gap = duct_follower::plan(ranges, scan_->angle_min, scan_->angle_increment, p_);
-        cmd = duct_follower::follow_gap(gap, speed_now_, p_);
-        lane = lane_command(t, motion, center, ranges, lane_ok.data);
-        publish_marker(gap);
+      const auto & guide = fused_sub_ ? fused_ : scan_;
+      if (raw_limit > 0.0 && scan_ready(guide, t) &&
+        guide->header.frame_id == scan_->header.frame_id)
+      {
+        const auto guide_ranges = fused_sub_ ? corrected_scan(*guide, motion) : ranges;
+        if (std::any_of(guide_ranges.begin(), guide_ranges.end(), [](float range) {
+            return std::isfinite(range) && range > 0.01f;
+          }))
+        {
+          const auto gap = duct_follower::plan(
+            guide_ranges, guide->angle_min, guide->angle_increment, p_);
+          cmd = duct_follower::follow_gap(gap, speed_now_, p_);
+          publish_marker(gap);
+        }
       }
     }
     std_msgs::msg::Float32 limit;
     limit.data = static_cast<float>(raw_limit);
     limit_pub_->publish(limit);
-    publish(pub_, cmd, raw_limit);
-    publish(lane_pub_, lane, raw_limit);
+    publish(cmd, raw_limit);
 
     calc_ms_.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
     if (calc_ms_.size() >= static_cast<size_t>(rate_hz_ * 5.0)) {
@@ -260,16 +228,14 @@ private:
     }
   }
 
-  void publish(
-    const rclcpp::Publisher<AckermannDriveStamped>::SharedPtr & pub,
-    const duct_follower::Command & cmd, double raw_limit)
+  void publish(const duct_follower::Command & cmd, double raw_limit)
   {
     AckermannDriveStamped msg;
     msg.header.stamp = now();
     msg.header.frame_id = "base_link";
     msg.drive.speed = static_cast<float>(std::min(cmd.speed, raw_limit));
     msg.drive.steering_angle = static_cast<float>(cmd.steering);
-    pub->publish(msg);
+    pub_->publish(msg);
   }
 
   void publish_marker(const duct_follower::PlanResult & pr)
@@ -299,16 +265,16 @@ private:
 
   duct_follower::Params p_;
   double rate_hz_{40.0}, predict_t_{0.1}, scan_timeout_{0.25};
-  double lane_timeout_{0.25}, lane_min_path_{1.0}, lane_transition_speed_{0.65};
+  double lane_timeout_{0.25}, lane_min_path_{1.0};
   LaserScan::ConstSharedPtr scan_, fused_;
-  Path::ConstSharedPtr center_, left_, right_;
+  Path::ConstSharedPtr center_;
   double speed_now_{0.0};
   std::deque<std::pair<double, std::pair<double, double>>> history_;
   std::vector<double> calc_ms_;
   rclcpp::Subscription<LaserScan>::SharedPtr scan_sub_, fused_sub_;
-  rclcpp::Subscription<Path>::SharedPtr center_sub_, left_sub_, right_sub_;
+  rclcpp::Subscription<Path>::SharedPtr center_sub_;
   rclcpp::Subscription<AckermannDriveStamped>::SharedPtr drive_sub_;
-  rclcpp::Publisher<AckermannDriveStamped>::SharedPtr pub_, lane_pub_;
+  rclcpp::Publisher<AckermannDriveStamped>::SharedPtr pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr lane_ok_pub_;
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr limit_pub_;
   rclcpp::Publisher<Marker>::SharedPtr marker_pub_;

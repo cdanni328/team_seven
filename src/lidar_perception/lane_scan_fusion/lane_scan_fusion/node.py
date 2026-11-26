@@ -1,6 +1,6 @@
 """lane_scan_fusion: /scan + /lane/left_path, /lane/right_path → /scan_fused (구현명세서 6.3)
 
-/scan_fused는 slam_toolbox 전용이다. duct_follower, mode_manager, lap_planner는 원래 /scan을 쓴다.
+/scan_fused는 track_slam의 지도 작성·위치 추정과 duct_follower의 통과 방향 계산에 쓰인다.
 출력은 입력 스캔과 header·각도·점 개수가 같고, 가상 차선 점이 들어간 빔만 거리(더 가까운 값)와 intensity(0)가 바뀐다.
 """
 import time
@@ -53,7 +53,7 @@ class LaneScanFusion(Node):
         self.create_subscription(LaserScan, scan_topic, self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Path, left_topic, self.on_path, 10)
         self.create_subscription(Path, right_topic, self.on_path, 10)
-        # reliable 발행: best effort 구독자(slam_toolbox)와 reliable 구독자(RViz 기본) 모두 연결된다
+        # reliable 발행: best effort 구독자(track_slam)와 reliable 구독자(RViz 기본) 모두 연결된다
         self.pub = self.create_publisher(LaserScan, out_topic, QoSProfile(depth=5))
 
         self.stat_t0 = time.monotonic()

@@ -227,58 +227,19 @@ Command decide(
   return cmd;
 }
 
-double lookahead(double speed, const Params & p)
-{
-  return clampd(p.q_l1 + p.m_l1 * speed, p.l1_min, p.l1_max);
-}
-
-namespace
-{
-double curvature(Point point)
-{
-  return 2.0 * point.y / std::max(1e-9, point.x * point.x + point.y * point.y);
-}
-
-bool clears_edge(Point point, const std::vector<Point> & edge, double margin, double sign)
-{
-  for (size_t i = 1; i < edge.size(); ++i) {
-    const auto & a = edge[i - 1];
-    const auto & b = edge[i];
-    if (point.x < std::min(a.x, b.x) || point.x > std::max(a.x, b.x) ||
-      std::abs(b.x - a.x) < 1e-6)
-    {
-      continue;
-    }
-    const double y = a.y + (b.y - a.y) * (point.x - a.x) / (b.x - a.x);
-    if (sign * (y - point.y) < margin) {
-      return false;
-    }
-  }
-  return true;
-}
-}  // namespace
-
-Command pursue(Point target, Point speed_target, const Params & p)
-{
-  if (target.x <= 0.0) {
-    return {};
-  }
-  const double k_speed = std::abs(curvature(speed_target));
-  const double speed = k_speed < 1e-6 ? p.max_speed : std::sqrt(p.a_lat / k_speed);
-  return {
-    std::min(p.max_speed, std::max(p.v_min, speed)),
-    clampd(std::atan(p.wheelbase * curvature(target)), -p.max_steer, p.max_steer)
-  };
-}
-
 Command follow_gap(const PlanResult & pr, double speed, const Params & p)
 {
   if (!p.lidar_pp) {
     return {pr.speed, pr.steering};
   }
-  const double d = std::max(0.3, std::min(pr.dist, lookahead(speed, p)));
-  const Point target{d * std::cos(pr.angle), d * std::sin(pr.angle)};
-  return pursue(target, target, p);
+  const double lookahead = clampd(p.q_l1 + p.m_l1 * speed, p.l1_min, p.l1_max);
+  const double d = std::max(0.3, std::min(pr.dist, lookahead));
+  const double k = 2.0 * std::sin(pr.angle) / d;
+  const double v_curve = std::abs(k) < 1e-6 ? p.max_speed : std::sqrt(p.a_lat / std::abs(k));
+  return {
+    std::min(p.max_speed, std::max(p.v_min, v_curve)),
+    clampd(std::atan(p.wheelbase * k), -p.max_steer, p.max_steer)
+  };
 }
 
 double obstacle_speed_limit(
@@ -291,42 +252,6 @@ double obstacle_speed_limit(
   }
   const double front = front_clearance(ranges, angle_min, angle_inc, p);
   return std::sqrt(2.0 * p.a_brake * std::max(0.0, front - p.stop_margin));
-}
-
-bool has_forward_corridor(const std::vector<float> & ranges, double angle_min, double angle_inc)
-{
-  int left = 0, right = 0;
-  for (size_t i = 0; i < ranges.size(); ++i) {
-    if (!valid_range(ranges[i])) {
-      continue;
-    }
-    const double angle = angle_min + i * angle_inc;
-    const double x = ranges[i] * std::cos(angle);
-    const double y = ranges[i] * std::sin(angle);
-    if (x >= 0.25 && x <= 2.5) {
-      left += y >= 0.15 && y <= 1.25;
-      right += y <= -0.15 && y >= -1.25;
-    }
-  }
-  return left >= 5 && right >= 5;
-}
-
-bool inside_lane(
-  double horizon_x, double k, const std::vector<Point> & left, const std::vector<Point> & right,
-  double margin)
-{
-  const int steps = std::max(1, static_cast<int>(std::ceil(horizon_x / 0.05)));
-  for (int i = 1; i <= steps; ++i) {
-    const double x = horizon_x * i / steps;
-    if (std::abs(k * x) > 1.0) {
-      return false;
-    }
-    const double y = k * x * x / (1.0 + std::sqrt(1.0 - k * k * x * x));
-    if (!clears_edge({x, y}, left, margin, 1.0) || !clears_edge({x, y}, right, margin, -1.0)) {
-      return false;
-    }
-  }
-  return true;
 }
 
 }  // namespace duct_follower

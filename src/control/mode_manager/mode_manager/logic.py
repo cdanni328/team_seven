@@ -1,19 +1,18 @@
 """mode_manager 판단 로직 (ROS 의존성 없음).
-어느 구간인지 판단해서 /duct/drive 또는 /lane/drive 중 하나만 /drive로 내보낸다.
+원본 LiDAR로 덕트 구간을 판단하고, 통합 설정에서는 모든 구간에서 /duct/drive를 반응형 명령으로 쓴다.
 시뮬레이터 검증본(race_controller.py v1.5)의 모드 전환과 같은 규칙:
 - 차선이 잘 보이는 중(lane_ok): 양옆 모두 '끊김 없는 벽'(옆 빔 90% 이상)일 때만 DUCT, 아니면 LANE
   → 구경꾼·화분을 덕트로 착각하지 않게
 - 차선이 안 보이는 중: 양옆에 벽이 보이면(30% 이상) DUCT, 양옆이 비면 LANE, 한쪽만이면 유지
-- lane_follower가 '놓침'(False)을 보내면 그 즉시 '차선이 안 보이는 중'으로 봄 (테이프가 끝나는 덕트 입구)
+- /lane/ok가 False이면 그 즉시 '차선이 안 보이는 중'으로 봄 (테이프가 끝나는 덕트 입구)
 - 조건이 hold 초(LANE→DUCT), hold_to_lane 초(DUCT→LANE) 이상 계속돼야 전환, 출발 직후 차선을 한 번도 못 봤으면 1초 대기
   → 덕트 출구에서 차선이 보이면 빨리 LANE으로 넘어가 차선을 넘지 않게
 - 전환 순간 휘청이지 않게 조향 변화량·가감속 제한, 선택된 명령이 끊기면 정지
 
 반복 주행 추가 (구현명세서 8장, 기존 규칙은 그대로):
-- race_done이고 stop_on_done이면 목표 속도 0 (가감속 제한을 거쳐 감속), source 'stop'
-- use_repeat이고, repeat_active가 최근 repeat_trust 초 안에 true였고(가장 최근 값도 true),
-  repeat 명령이 끊기지 않았고, (DUCT 모드 또는 repeat_in_lane)이면 repeat 명령, source 'repeat'
-- 아니면 기존 규칙 (DUCT → duct 명령, LANE → lane 명령)
+- use_repeat이고, repeat_active와 repeat 명령이 최신이며, 현재 DUCT 모드와 원본 스캔의 양옆 벽이
+  확인되면 repeat 명령을 고른다. repeat_in_lane은 이 구간 제한을 해제한다.
+- 기본 통합 설정에서는 그 외의 반응형 명령이 양쪽 구간 모두 /duct/drive다.
 
 lane_mode_command = 'duct'일 때는 LANE 모드에서도 /duct/drive를 고른다.
 원본 LiDAR 속도 상한이 있으면 최종 출력에 적용한다."""
@@ -38,10 +37,9 @@ class Params:
         self.cmd_timeout = 0.25         # follower 명령이 이보다 오래되면 정지 [s]
         self.rate_hz = 40.0
         self.use_repeat = False         # lap_planner 반복 주행 명령 사용 (프로파일 repeat에서 켬)
-        self.repeat_in_lane = False     # LANE 모드에서도 반복 주행 사용 (미션 규정 확인 전까지 false)
-        self.stop_on_done = True        # /race/done이면 정지
+        self.repeat_in_lane = False     # repeat 프로파일에서 켜 전 구간 반복 경로 추종
         self.repeat_trust = 0.25        # 이 시간 안에 repeat_active가 true였으면 믿음 [s]
-        self.lane_mode_command = 'lane'  # LANE 모드에서 쓸 명령 토픽: /lane/drive 또는 /duct/drive
+        self.lane_mode_command = 'duct'  # 카메라 구간에서도 공통 융합 스캔 명령을 사용
         for k, v in kw.items():
             if not hasattr(self, k):
                 raise ValueError(f'모르는 파라미터: {k}')
@@ -78,16 +76,12 @@ class ModeLogic:
         self.steer = 0.0
         self.repeat_ok_t = -1e9
         self.repeat_ok = False
-        self.race_done = False
         self.source = 'lane' if self.mode == 'LANE' else 'duct'
 
     def on_repeat_active(self, now, ok):
         if ok:
             self.repeat_ok_t = now
         self.repeat_ok = bool(ok)
-
-    def on_race_done(self, done):
-        self.race_done = bool(done)
 
     def on_lane_ok(self, now, ok):
         if ok:
@@ -105,14 +99,16 @@ class ModeLogic:
         switched = None
         trusted = now - self.lane_ok_t < p.lane_trust and not self.lane_lost
         starting = self.lane_ok_t < -1e8 and now - self.t_start < p.startup_wait
+        duct_confirmed = False
         if scan is not None and not starting and math.isfinite(scan[1]) and 0.0 < scan[2] < math.inf:
             fl, fr = side_walls(*scan, p)
+            wall_threshold = p.wall_fraction_strong if trusted else p.wall_fraction
+            duct_confirmed = fl >= wall_threshold and fr >= wall_threshold
             if trusted:
-                want = 'DUCT' if (fl >= p.wall_fraction_strong and fr >= p.wall_fraction_strong) else 'LANE'
+                want = 'DUCT' if duct_confirmed else 'LANE'
             else:
-                walls = fl >= p.wall_fraction and fr >= p.wall_fraction
                 clear = fl < p.wall_fraction and fr < p.wall_fraction
-                want = 'DUCT' if walls else 'LANE' if clear else self.mode
+                want = 'DUCT' if duct_confirmed else 'LANE' if clear else self.mode
             if want != self.mode:
                 if self.pending_since is None:
                     self.pending_since = now
@@ -123,8 +119,9 @@ class ModeLogic:
                 self.pending_since = None
 
         repeat_ok = (p.use_repeat and self.repeat_ok and now - self.repeat_ok_t < p.repeat_trust
-                     and repeat_cmd is not None and (self.mode == 'DUCT' or p.repeat_in_lane))
-        if speed_limit == 0.0 or (self.race_done and p.stop_on_done):
+                     and repeat_cmd is not None
+                     and (p.repeat_in_lane or (self.mode == 'DUCT' and duct_confirmed)))
+        if speed_limit == 0.0:
             cmd, self.source = (0.0, self.steer), 'stop'
         elif repeat_ok:
             cmd, self.source = repeat_cmd, 'repeat'

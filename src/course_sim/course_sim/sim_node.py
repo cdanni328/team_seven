@@ -1,6 +1,6 @@
 """course_sim: 실차 없이 자율주행 스택을 돌려 보는 간이 시뮬레이터.
 
-입력  /drive (mode_manager 출력)
+입력  /drive (mode_manager 출력), /sim/initialpose (RViz의 초기 자세)
 출력  TF odom→base_link, base_link→laser(static), /odom, /scan (YDLIDAR처럼 1515빔, 무효=0),
       /lane/left_path, /lane/right_path, /lane/center_path (카메라 구간에서 lane_perception 출력을 흉내)
       /sim/world (MarkerArray: 바닥·파이프·노란 테이프·박스·출발선), /sim/vehicle (차량·궤적·상태 글자)
@@ -15,7 +15,7 @@ import time
 import numpy as np
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import Point, PoseStamped, TransformStamped
+from geometry_msgs.msg import Point, PoseStamped, PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -30,6 +30,8 @@ from course_sim.track import Track
 # 궤적 색: 반복 경로 = 파랑, 정지 = 빨강, 그 외는 구간(/mode)으로 — 카메라 구간 = 노랑, 덕트 구간 = 초록
 COLOR_REPEAT, COLOR_STOP = (0.15, 0.45, 1.0), (1.0, 0.2, 0.2)
 COLOR_LANE, COLOR_DUCT, COLOR_NONE = (1.0, 0.85, 0.0), (0.1, 0.9, 0.3), (0.8, 0.8, 0.8)
+BODY_EDGE = [(x, y) for x in np.linspace(-0.1, 0.4, 6) for y in (-0.15, 0.15)]
+BODY_EDGE += [(0.4, 0.0), (-0.1, 0.0)]
 
 
 def trail_color(source, mode):
@@ -42,6 +44,11 @@ def trail_color(source, mode):
 
 def quat_yaw(yaw):
     return 0.0, 0.0, math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+
+
+def body_points(x, y, yaw):
+    c, s = math.cos(yaw), math.sin(yaw)
+    return np.array([(x + c * lx - s * ly, y + s * lx + c * ly) for lx, ly in BODY_EDGE])
 
 
 def color(r, g, b, a=1.0):
@@ -64,10 +71,12 @@ class Sim(Node):
         self.lidar_x = float(dp('lidar_x', 0.297).value)
         self.lidar_range = float(dp('lidar_range', 6.0).value)
         self.lidar_noise = float(dp('lidar_noise', 0.01).value)
-        start_s = float(dp('start_s', 0.0).value)
+        self.start_s = float(dp('start_s', 0.0).value) % self.track.L
+        self.waiting_for_pose = bool(dp('wait_for_pose', False).value)
+        self.pose_locked = False
 
         self.grid, self.gx0, self.gy0, self.gres = self.track.occupancy()
-        x, y, h = self.track.offset_point(start_s, 0.0)
+        x, y, h = self.track.offset_point(self.start_s, 0.0)
         self.x, self.y, self.yaw = x, y, h                     # 실제 위치 (world)
         self.ox, self.oy, self.oyaw = x, y, h                  # odom 적분 (오차 포함)
         self.v = self.steer = self.cmd_v = self.cmd_s = 0.0
@@ -94,6 +103,7 @@ class Sim(Node):
         st.transform.rotation.w = 1.0
         self.static_tf.sendTransform(st)
 
+        self.create_subscription(PoseWithCovarianceStamped, '/sim/initialpose', self.on_initial_pose, 10)
         self.create_subscription(AckermannDriveStamped, '/drive', self.on_drive, 10)
         self.create_subscription(String, '/source', lambda m: setattr(self, 'source', m.data), 10)
         self.create_subscription(String, '/mode', lambda m: setattr(self, 'mode', m.data), 10)
@@ -131,6 +141,8 @@ class Sim(Node):
             f'course_sim 시작: 트랙 길이 {tr.L:.1f} m, 카메라 구간 s {tr.cam_start:.1f}~{tr.cam_end:.1f} m '
             f'({tr.cam_len:.1f} m, {100 * tr.cam_len / tr.L:.0f}%, 커브 포함), 테이프-파이프 간격 {tr.gap} m, '
             f'박스 [{boxes}], odom 오차 배율 {self.odom_scale} / 자이로 {self.gyro_bias} rad/s')
+        if self.waiting_for_pose:
+            self.get_logger().info('초기 자세 대기 중. rviz_world의 2D Pose Estimate로 위치와 방향을 지정하세요.')
 
     # ------------------------------------------------------------------ 점유 격자
     def occupied(self, xy):
@@ -143,11 +155,58 @@ class Sim(Node):
         return out
 
     # ------------------------------------------------------------------ 입력·물리
+    def on_initial_pose(self, msg):
+        if self.pose_locked:
+            self.get_logger().warn('초기 자세가 확정되었습니다. 다시 지정하려면 시뮬레이터를 재시작하세요.')
+            return
+        if msg.header.frame_id != 'world':
+            self.get_logger().warn('초기 자세는 rviz_world의 world 좌표로 지정해야 합니다.')
+            return
+
+        pose = msg.pose.pose
+        x, y = pose.position.x, pose.position.y
+        q = pose.orientation
+        norm = math.hypot(q.x, q.y, q.z, q.w)
+        if not all(map(math.isfinite, (x, y, norm))) or norm < 1e-9:
+            self.get_logger().warn('초기 위치 또는 방향이 유효하지 않습니다.')
+            return
+        qx, qy, qz, qw = q.x / norm, q.y / norm, q.z / norm, q.w / norm
+        yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
+        pts = body_points(x, y, yaw)
+        _, side = self.track.project(pts[:, 0], pts[:, 1])
+        if np.any(np.abs(side) > self.track.half_w) or self.occupied(pts).any():
+            self.get_logger().warn('차량이 트랙 안에 들어가고 벽이나 박스와 겹치지 않는 초기 자세를 지정하세요.')
+            return
+
+        station, _ = self.track.project([x], [y])
+        self.start_s = float(station[0])
+        self.x, self.y, self.yaw = self.ox, self.oy, self.oyaw = x, y, yaw
+        self.v = self.steer = self.cmd_v = self.cmd_s = 0.0
+        self.collisions = self.departures = 0
+        self.colliding = self._departing = False
+        self.prev_gate_s = None
+        self.trail.clear()
+        self.t0 = time.monotonic()
+        self.world_markers = self.make_world_markers()
+        self.pub_world.publish(self.world_markers)
+        # 첫 스캔 전에 선택한 자세의 odom과 TF를 발행한다.
+        self.publish_odometry(0.0, 0.0)
+        self.pose_locked = True
+        self.waiting_for_pose = False
+        self.get_logger().info(
+            f'초기 자세 설정 ({x:.2f}, {y:.2f}), 방향 {math.degrees(yaw):.0f}°, 출발선 s={self.start_s:.2f} m')
+
     def on_drive(self, m):
+        if self.waiting_for_pose:
+            return
         self.cmd_v = float(m.drive.speed)
         self.cmd_s = max(-self.max_steer, min(self.max_steer, float(m.drive.steering_angle)))
+        if abs(self.cmd_v) > 1e-6:
+            self.pose_locked = True
 
     def physics(self):
+        if self.waiting_for_pose:
+            return
         dt = 0.01
         self.v += (self.cmd_v - self.v) * dt / self.speed_tau
         self.steer += max(-self.steer_rate * dt, min(self.steer_rate * dt, self.cmd_s - self.steer))
@@ -161,26 +220,9 @@ class Sim(Node):
         self.oyaw += (w + self.gyro_bias) * dt
         self.dist_since_gate += abs(self.v) * dt
 
-        now = self.get_clock().now().to_msg()
-        t = TransformStamped()
-        t.header.stamp = now
-        t.header.frame_id, t.child_frame_id = 'odom', 'base_link'
-        t.transform.translation.x, t.transform.translation.y = self.ox, self.oy
-        _, _, t.transform.rotation.z, t.transform.rotation.w = quat_yaw(self.oyaw)
-        self.tf.sendTransform(t)
-        o = Odometry()
-        o.header.stamp = now
-        o.header.frame_id, o.child_frame_id = 'odom', 'base_link'
-        o.pose.pose.position.x, o.pose.pose.position.y = self.ox, self.oy
-        _, _, o.pose.pose.orientation.z, o.pose.pose.orientation.w = quat_yaw(self.oyaw)
-        o.twist.twist.linear.x = vo
-        o.twist.twist.angular.z = w + self.gyro_bias
-        self.pub_odom.publish(o)
+        self.publish_odometry(vo, w + self.gyro_bias)
 
-        c, s = math.cos(self.yaw), math.sin(self.yaw)
-        body = [(lx, ly) for lx in np.linspace(-0.1, 0.4, 6) for ly in (-0.15, 0.15)] + [(0.4, 0.0), (-0.1, 0.0)]
-        pts = np.array([(self.x + c * lx - s * ly, self.y + s * lx + c * ly) for lx, ly in body])
-        hit = bool(self.occupied(pts).any())
+        hit = bool(self.occupied(body_points(self.x, self.y, self.yaw)).any())
         if hit and not self.colliding:
             self.collisions += 1
             self.get_logger().error(f'💥 충돌 #{self.collisions} 위치 ({self.x:.2f}, {self.y:.2f}), '
@@ -196,11 +238,12 @@ class Sim(Node):
         else:
             self._departing = False
 
-        # 출발선 (x = 출발 x, 아래 직선) 통과 → 랩타임
+        # 선택한 출발선을 진행 방향으로 통과하면 랩타임을 기록한다.
         if self.lap_t0 is None and abs(self.v) > 0.05:          # 출발 순간부터 1바퀴 시간 측정
             self.lap_t0 = time.monotonic()
             self.dist_since_gate = 0.0
-        gate = self.x if (self.y < 0 and abs(self.x) < 1.0) else None
+        progress = (sc[0] - self.start_s + self.track.L / 2) % self.track.L - self.track.L / 2
+        gate = progress if abs(progress) < 1.0 and abs(d[0]) <= self.track.half_w else None
         if gate is not None and self.prev_gate_s is not None and self.prev_gate_s < 0.0 <= gate:
             if self.lap_t0 is not None and self.dist_since_gate > 10.0:
                 t_now = time.monotonic()
@@ -216,7 +259,26 @@ class Sim(Node):
                 self.trail = self.trail[-6000:]
 
     # ------------------------------------------------------------------ 센서
+    def publish_odometry(self, speed, yaw_rate):
+        now = self.get_clock().now().to_msg()
+        t = TransformStamped()
+        t.header.stamp = now
+        t.header.frame_id, t.child_frame_id = 'odom', 'base_link'
+        t.transform.translation.x, t.transform.translation.y = self.ox, self.oy
+        _, _, t.transform.rotation.z, t.transform.rotation.w = quat_yaw(self.oyaw)
+        self.tf.sendTransform(t)
+        o = Odometry()
+        o.header.stamp = now
+        o.header.frame_id, o.child_frame_id = 'odom', 'base_link'
+        o.pose.pose.position.x, o.pose.pose.position.y = self.ox, self.oy
+        o.pose.pose.orientation = t.transform.rotation
+        o.twist.twist.linear.x = speed
+        o.twist.twist.angular.z = yaw_rate
+        self.pub_odom.publish(o)
+
     def scan(self):
+        if self.waiting_for_pose:
+            return
         stamp = self.get_clock().now().to_msg()                # 위치를 읽는 순간의 시각
         lx = self.x + math.cos(self.yaw) * self.lidar_x
         ly = self.y + math.sin(self.yaw) * self.lidar_x
@@ -238,6 +300,8 @@ class Sim(Node):
 
     def lanes(self):
         """노란 테이프(커브 포함) 중 차 기준 0.3~3 m, 좌우 1.5 m 안에 보이는 점 (lane_perception 흉내)."""
+        if self.waiting_for_pose:
+            return
         now = self.get_clock().now().to_msg()
         c, s = math.cos(self.yaw), math.sin(self.yaw)
 
@@ -320,7 +384,7 @@ class Sim(Node):
         m.scale.x = 0.04
         m.color = color(1.0, 1.0, 1.0)
         for d in (-tr.half_w, tr.half_w):
-            x, y, _ = tr.offset_point(0.0, d)
+            x, y, _ = tr.offset_point(self.start_s, d)
             m.points.append(Point(x=x, y=y, z=0.003))
         ma.markers.append(m)
         label = base('label', 0, Marker.TEXT_VIEW_FACING)
@@ -397,6 +461,8 @@ class Sim(Node):
         txt.text = (f'mode: {self.mode or "-"}  source: {self.source or "-"}   lap_planner: {self.lap_planner_state or "-"} (laps {self.lap_count_planner})\n'
                     f'lap times: {laps}   speed {self.v:.2f} m/s\n'
                     f'collisions: {self.collisions}   lane departures: {self.departures}')
+        if self.waiting_for_pose:
+            txt.text = 'Choose a start position and direction with 2D Pose Estimate'
         ma.markers.append(txt)
         legend = base('status', 1, Marker.TEXT_VIEW_FACING)
         legend.pose.position.z, legend.pose.position.y = 0.6, -0.8

@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.16)
+project(track_slam)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(ament_cmake REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(tf2 REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(Boost REQUIRED COMPONENTS serialization thread)
+find_package(TBB REQUIRED)
+find_package(Ceres REQUIRED)
+
+add_library(track_karto SHARED
+  vendor/karto_sdk/src/Karto.cpp
+  vendor/karto_sdk/src/Mapper.cpp)
+target_include_directories(track_karto SYSTEM PUBLIC vendor/karto_sdk/include)
+ament_target_dependencies(track_karto rclcpp)
+target_link_libraries(track_karto Eigen3::Eigen Boost::serialization Boost::thread TBB::tbb)
+target_compile_options(track_karto PRIVATE -O2)
+
+add_executable(track_slam_node src/track_slam_node.cpp src/pose_graph.cpp src/localization.cpp)
+set_source_files_properties(src/localization.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+ament_target_dependencies(track_slam_node
+  rclcpp sensor_msgs nav_msgs geometry_msgs std_msgs tf2 tf2_ros tf2_geometry_msgs)
+target_link_libraries(track_slam_node track_karto Ceres::ceres)
+target_compile_options(track_slam_node PRIVATE -Wall -Wextra -Wpedantic)
+set_target_properties(track_slam_node PROPERTIES INSTALL_RPATH "$ORIGIN/..")
+
+install(TARGETS track_karto LIBRARY DESTINATION lib)
+install(TARGETS track_slam_node RUNTIME DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY vendor/karto_sdk/ DESTINATION share/${PROJECT_NAME}/karto_sdk
+  FILES_MATCHING PATTERN "LICENSE*" PATTERN "COPYING*" PATTERN "README.md")
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_localization test/test_localization.cpp src/localization.cpp)
+  target_include_directories(test_localization PRIVATE src)
+  target_link_libraries(test_localization track_karto)
+endif()
+ament_package()

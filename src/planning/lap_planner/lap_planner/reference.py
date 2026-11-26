@@ -15,7 +15,7 @@ def cumulative_length(pts):
 
 
 def lap_from_graph(nodes_xy, p0, min_lap_length):
-    """slam_toolbox 그래프 노드(보정된 위치, id 순서) → 1바퀴 구간 (N,2) 또는 None.
+    """보정된 그래프 노드(시간 순서) → 1바퀴 구간 (N,2) 또는 None.
 
     출발점 p0에서 시작해, 누적 거리가 min_lap_length 이상인 노드 중 p0에 가장 가까운 노드까지.
     그래프 노드는 지도를 그린 바로 그 위치들이라 loop closure 뒤에도 지도와 어긋나지 않는다.

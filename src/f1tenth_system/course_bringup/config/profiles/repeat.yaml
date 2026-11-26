@@ -1,12 +1,14 @@
 # 2차 시도: 1바퀴 학습 → 2·3바퀴 반복 (구현명세서 9장). 실차 튜닝 전 시작값.
-# 1바퀴는 safe와 같은 속도로 반응형 주행, 2·3바퀴 LiDAR 구간은 lap_planner 경로를 v_cap까지.
+# 1바퀴는 반응형 주행. 2·3바퀴는 전 구간에서 조건이 맞으면 lap_planner 경로 추종.
 duct_follower:
   ros__parameters:
-    max_speed: 1.0
+    max_speed: 5.0
 mode_manager:
   ros__parameters:
     use_repeat: true
+    repeat_in_lane: true
 lap_planner:
   ros__parameters:
     enable_repeat: true
-    v_cap: 1.5
+
+    v_cap: 7.0

@@ -18,7 +18,6 @@ sudo apt install -y \
   ros-humble-serial-driver \
   ros-humble-asio-cmake-module \
   ros-humble-diagnostic-updater \
-  ros-humble-slam-toolbox \
   ros-humble-cv-bridge \
   python3-scipy \
   python3-opencv \

@@ -14,8 +14,19 @@ ros2 launch course_sim sim_launch.py profile:=safe       # 1차 시도 (반응�
 
 | 창 | 내용 |
 | --- | --- |
-| `rviz_world` (world.rviz) | 실제 트랙(회색 덕트 파이프, 노란 테이프, 주황 박스, 흰 출발선)과 차량. 궤적 색 = 그때의 명령 출처: 노랑 = 카메라 차선 추종, 초록 = LiDAR 반응형(duct_follower), 파랑 = 반복 경로(lap_planner), 빨강 = 정지. 위쪽 글자: 출처, lap_planner 상태, 랩타임, 충돌·차선 이탈 수. 충돌 중이면 차체가 빨갛게 |
+| `rviz_world` (world.rviz) | 실제 트랙(회색 덕트 파이프, 노란 테이프, 주황 박스, 흰 출발선)과 차량. 반응형 주행 궤적은 카메라 구간 노랑, 덕트 구간 초록으로 표시한다. 파랑은 반복 경로, 빨강은 정지. 위쪽 글자는 명령 출처, lap_planner 상태, 랩타임, 충돌·차선 이탈 수 |
 | `rviz_vehicle` (course_bringup race.rviz) | SLAM 지도, 원본 LiDAR(연두색), 현재 odom(빨간 화살표), 카메라의 좌·우 차선과 중심선(분홍색), 1바퀴 기록 경로(빨간 선), 반복 경로(파란 선) |
+
+## RViz에서 초기 자세 지정
+
+```bash
+ros2 launch course_sim sim_launch.py wait_for_pose:=true
+```
+
+`rviz_world`의 **2D Pose Estimate**를 선택한다. 트랙 안에서 클릭한 뒤 원하는 진행 방향으로 끌어서 놓는다.
+차량의 위치·방향과 흰 출발선이 갱신되고, 그 위치에서 센서 토픽과 자율주행이 시작된다.
+두 터미널로 나눠 실행할 때는 시뮬레이터 명령에 `use_autonomy:=false`를 추가하고, 자세를 지정한 뒤 별도 터미널에서 자율주행을 실행한다.
+트랙 바깥이나 장애물과 겹치는 자세는 다시 지정할 수 있다. 유효한 자세를 한 번 지정했거나 이미 주행을 시작한 뒤에는 새 시뮬레이션을 실행해 출발 위치를 다시 정한다.
 
 ## 인자
 
@@ -23,6 +34,7 @@ ros2 launch course_sim sim_launch.py profile:=safe       # 1차 시도 (반응�
 | --- | --- | --- |
 | `profile` | `repeat` | `safe` / `repeat` / `fast` (course_bringup/config/profiles) |
 | `use_rviz` | `true` | RViz 두 창 |
+| `wait_for_pose` | `false` | true면 RViz 초기 자세를 받을 때까지 센서와 차량 이동을 대기 |
 | `box_seed` | `-1` | −1 = 고정 배치(공지 그림처럼 3개), 0 이상 = LiDAR 구간에 무작위 3개 |
 | `odom_scale` | `1.0` | odom 속도 배율 (예: 1.02 = 2% 길게 잼) |
 | `gyro_bias` | `0.0` | odom 각속도 바이어스 [rad/s] (예: 0.002) |
@@ -45,5 +57,5 @@ SLAM 정확도와 랩타임 수치는 경향만 보고, 실차 bag으로 다시 
 
 ## 테이프 끝에서 덕트로 넘어가는 구간
 
-중심선이 짧아지면 공통 추종기가 융합 스캔에서 앞쪽 양옆에 통로가 보이는 동안 저속으로 연결한다.
-통로를 확인할 수 없거나 원본 LiDAR가 유실되면 정지한다. `pipe_gap`을 바꿔 전환 조건을 확인할 수 있다.
+테이프 끝과 덕트 시작 사이에서도 반응형 추종기는 융합 스캔을 사용한다.
+`pipe_gap`을 바꿔 가상 벽과 실제 벽이 함께 보이거나 끊기는 상황을 확인할 수 있다.

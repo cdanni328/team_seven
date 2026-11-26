@@ -8,4 +8,4 @@ mode_manager:
     use_repeat: false
 lap_planner:
   ros__parameters:
-    enable_repeat: false       # 기록·경로 생성·바퀴 세기·3바퀴 후 정지만
+    enable_repeat: false       # 기록·경로 생성·바퀴 집계

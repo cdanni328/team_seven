@@ -27,7 +27,7 @@
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>ackermann_msgs</exec_depend>
   <!-- launch/slam_launch.py -->
-  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>track_slam</exec_depend>
   <!-- launch/autonomy_launch.py, race_launch.py -->
   <exec_depend>lane_perception</exec_depend>
   <exec_depend>lane_scan_fusion</exec_depend>

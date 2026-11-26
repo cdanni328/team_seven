@@ -60,7 +60,7 @@ def test_repeat_transition_is_rate_limited():
 
 
 def test_repeat_not_used_in_lane_unless_allowed():
-    for allowed, expect in ((False, 'lane'), (True, 'repeat')):
+    for allowed, expect in ((False, 'duct'), (True, 'repeat')):
         lg = ModeLogic(Params(initial_mode='LANE', use_repeat=True, repeat_in_lane=allowed))
         t, (_, _, mode, _) = run(lg, 0.0, 2.0, OPEN_SCAN, repeat_active=True, lane_ok=True)
         assert mode == 'LANE' and lg.source == expect
@@ -90,36 +90,30 @@ def test_repeat_command_timeout_falls_back():
     assert lg.source == 'duct'
 
 
-def test_race_done_stops():
-    lg, t = duct_logic(use_repeat=True)
-    t, _ = run(lg, t, 1.0, DUCT_SCAN, repeat_active=True)
-    lg.on_race_done(True)
-    t, (v, s, _, _) = run(lg, t, 1.0, DUCT_SCAN, repeat_active=True)
-    assert lg.source == 'stop' and v == 0.0
-
-
-def test_race_done_ignored_when_stop_disabled():
-    lg, t = duct_logic(stop_on_done=False)
-    lg.on_race_done(True)
-    t, (v, _, _, _) = run(lg, t, 1.0, DUCT_SCAN)
-    assert lg.source == 'duct' and v == pytest.approx(DUCT_CMD[0])
-
-
-def test_lane_mode_uses_duct_command_when_lanes_are_walls():
-    """lane_mode_command='duct': 카메라 구간(LANE)에서도 duct_follower 명령 (차선을 벽으로 보는 방식)."""
-    lg = ModeLogic(Params(initial_mode='LANE', lane_mode_command='duct'))
+def test_same_reactive_command_after_lane_to_duct_transition():
+    lg = ModeLogic(Params(initial_mode='LANE'))
     t, (v, s, mode, _) = run(lg, 0.0, 2.0, OPEN_SCAN, lane_ok=True)
     assert mode == 'LANE' and lg.source == 'duct'
     assert v == pytest.approx(DUCT_CMD[0]) and s == pytest.approx(DUCT_CMD[1])
-    # 차선을 놓쳐도(lane_follower가 멈추려 해도) duct 명령으로 계속 감
-    t, (v, _, mode, _) = run(lg, t, 1.0, OPEN_SCAN, lane_ok=False)
-    assert mode == 'LANE' and v == pytest.approx(DUCT_CMD[0])
+    _, (v, s, mode, _) = run(lg, t, 1.0, DUCT_SCAN, lane_ok=False)
+    assert mode == 'DUCT' and lg.source == 'duct'
+    assert v == pytest.approx(DUCT_CMD[0]) and s == pytest.approx(DUCT_CMD[1])
 
 
-def test_lane_mode_duct_command_keeps_repeat_out_of_camera_section():
-    lg = ModeLogic(Params(initial_mode='LANE', lane_mode_command='duct', use_repeat=True))
-    t, _ = run(lg, 0.0, 2.0, OPEN_SCAN, repeat_active=True, lane_ok=True)
-    assert lg.mode == 'LANE' and lg.source == 'duct'          # 카메라 구간에선 반복 경로 안 씀 (D7)
+def test_repeat_requires_current_walls_even_while_mode_is_duct():
+    lg, t = duct_logic(use_repeat=True)
+    t, _ = run(lg, t, 1.0, DUCT_SCAN, repeat_active=True, lane_ok=False)
+    assert lg.source == 'repeat'
+    left_only = ([8.0] * (N // 2) + [0.6] * (N // 2), *DUCT_SCAN[1:])
+    _, (_, _, mode, _) = run(lg, t, DT, left_only, repeat_active=True, lane_ok=False)
+    assert mode == 'DUCT' and lg.source == 'duct'
+
+
+def test_separate_lane_command_remains_available_when_enabled():
+    lg = ModeLogic(Params(initial_mode='LANE', lane_mode_command='lane'))
+    _, (v, s, _, _) = run(lg, 0.0, 2.0, OPEN_SCAN, lane_ok=True)
+    assert lg.source == 'lane'
+    assert (v, s) == pytest.approx(LANE_CMD)
 
 
 def test_raw_scan_speed_limit_applies_to_repeat_and_stops_immediately():

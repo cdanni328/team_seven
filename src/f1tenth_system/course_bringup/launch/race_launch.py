@@ -1,7 +1,7 @@
 """시연용 전체 실행: 차량 bringup(센서·VESC·조이스틱·mux) + 자율주행(autonomy_launch.py). 구현명세서 9장.
 
   ros2 launch course_bringup race_launch.py profile:=safe      # 1차 시도: 반응형 안전 프로파일
-  ros2 launch course_bringup race_launch.py profile:=repeat    # 2차 시도: 1바퀴 학습 → 2·3바퀴 반복
+  ros2 launch course_bringup race_launch.py profile:=repeat    # 2차 시도: 첫 바퀴 학습 후 반복 주행
   ros2 launch course_bringup race_launch.py profile:=fast      # 반응형 고속 (repeat 검증 실패 시 2차 시도)
   인자: use_slam:=false (SLAM·lap_planner 끔), use_rviz:=true (race.rviz)
 
@@ -26,7 +26,7 @@ def generate_launch_description():
         DeclareLaunchArgument('profile', default_value='safe',
                               description='safe(1차 시도) / repeat(2차 시도) / fast'),
         DeclareLaunchArgument('use_slam', default_value='true',
-                              description='false면 slam_toolbox, lap_planner를 띄우지 않음'),
+                              description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_rviz', default_value='false',
                               description='true면 race.rviz (모니터 없는 Jetson이면 노트북에서 rviz2 -d 로)'),
         IncludeLaunchDescription(

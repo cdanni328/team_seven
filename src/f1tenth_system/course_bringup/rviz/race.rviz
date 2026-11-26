@@ -82,7 +82,7 @@ Visualization Manager:
       Decay Time: 0
       Value: true
     - Class: rviz_default_plugins/LaserScan
-      Name: Scan + lanes (SLAM input)
+      Name: Fused walls (control and SLAM)
       Enabled: false
       Topic:
         Value: /scan_fused
@@ -173,7 +173,7 @@ Visualization Manager:
       Pose Style: None
       Value: true
     - Class: rviz_default_plugins/Marker
-      Name: Duct target
+      Name: Wall follower target
       Enabled: true
       Topic:
         Value: /duct/target

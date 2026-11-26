@@ -50,12 +50,6 @@ struct Command
   double steering = 0.0;
 };
 
-struct Point
-{
-  double x;
-  double y;
-};
-
 struct Motion
 {
   double dx = 0.0;
@@ -79,15 +73,9 @@ std::vector<float> future_scan(
 // 최근 보낸 명령들(속도, 조향)을 순서대로 적용했을 때 차가 움직일 양 (자전거 모델)
 Motion integrate(const std::vector<std::pair<double, double>> & cmds, double dt, double wheelbase);
 
-double lookahead(double speed, const Params & p);
-Command pursue(Point target, Point speed_target, const Params & p);
 Command follow_gap(const PlanResult & gap, double speed, const Params & p);
 double obstacle_speed_limit(
   const std::vector<float> & ranges, double angle_min, double angle_inc, const Params & p);
-bool has_forward_corridor(const std::vector<float> & ranges, double angle_min, double angle_inc);
-bool inside_lane(
-  double horizon_x, double k, const std::vector<Point> & left, const std::vector<Point> & right,
-  double margin);
 
 // 최종 명령: lidar_pp면 빈 공간 점을 Pure Pursuit로 + 물리 속도, 아니면 원본 방식(각도 = 조향, 계단식 속도)
 Command decide(

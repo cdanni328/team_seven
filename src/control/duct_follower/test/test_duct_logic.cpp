@@ -105,31 +105,13 @@ TEST(DuctLogic, CloseObstacleOverridesMinimumSpeed)
   EXPECT_DOUBLE_EQ(duct_follower::decide(no_returns, kAmin, kInc, 1.0, params()).speed, 0.0);
 }
 
-TEST(DuctLogic, CenterTargetUsesTheSamePursuitAsGapTarget)
+TEST(DuctLogic, PurePursuitFollowsGapDirection)
 {
   auto p = params();
   const duct_follower::PlanResult gap{0.1, 1.0, 0.1, 0.8};
-  const double distance = duct_follower::lookahead(0.0, p);
-  const duct_follower::Point target{distance * std::cos(gap.angle), distance * std::sin(gap.angle)};
-  const auto lane = duct_follower::pursue(target, target, p);
-  const auto duct = duct_follower::follow_gap(gap, 0.0, p);
-  EXPECT_DOUBLE_EQ(lane.steering, duct.steering);
-  EXPECT_DOUBLE_EQ(lane.speed, duct.speed);
-}
-
-TEST(DuctLogic, CameraEdgeCanRejectPredictedTurn)
-{
-  const std::vector<duct_follower::Point> left{{0.3, 0.35}, {1.2, 0.35}};
-  const std::vector<duct_follower::Point> right{{0.3, -0.35}, {1.2, -0.35}};
-  EXPECT_TRUE(duct_follower::inside_lane(1.0, 0.0, left, right, 0.2));
-  EXPECT_FALSE(duct_follower::inside_lane(1.0, 0.4, left, right, 0.2));
-  EXPECT_FALSE(duct_follower::inside_lane(1.0, -0.4, left, right, 0.2));
-}
-
-TEST(DuctLogic, TransitionRequiresEvidenceOnBothSides)
-{
-  EXPECT_TRUE(duct_follower::has_forward_corridor(scan(0.8, -0.8, {}), kAmin, kInc));
-  EXPECT_FALSE(duct_follower::has_forward_corridor(scan(0.8, -3.0, {}), kAmin, kInc));
+  const auto command = duct_follower::follow_gap(gap, 0.0, p);
+  const double expected = std::atan(2.0 * p.wheelbase * std::sin(gap.angle) / p.q_l1);
+  EXPECT_NEAR(command.steering, expected, 1e-9);
 }
 
 TEST(DuctLogic, FutureScanWithoutMotionIsIdentity)

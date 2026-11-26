@@ -1,9 +1,11 @@
-"""lap_planner: 1바퀴 학습 → 2·3바퀴 반복 (구현명세서 7.2)
+"""lap_planner: 1바퀴 학습 → 이후 반복 주행 (구현명세서 7.2)
 
-입력: TF map → base_link (slam_toolbox), /odom (속도), /drive (조향, 지연 보상용), /mode, /map, /scan (장애물 감시)
+입력: TF map → base_link, /odom (속도), /drive (조향, 지연 보상용), /mode, /map, /scan (장애물 감시)
+      /track_slam/reference (확정 지도에서 보정한 기록 경로), /track_slam/localization_ok
+      /lane/left_path, /lane/right_path (현재 카메라 경계)
 출력: /lap_planner/path, /lap_planner/recorded_path, /lap_planner/state, /lap,
-      /repeat/drive, /repeat/active, /race/done
-/drive는 발행하지 않는다 (mode_manager만 발행). 차는 어느 상태에서도 lap_planner 때문에 멈추지 않는다.
+      /repeat/drive, /repeat/active
+mode_manager가 최종 /drive를 발행한다.
 """
 import datetime
 import json
@@ -24,11 +26,10 @@ from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Int32, String
 from tf2_ros import Buffer, TransformException, TransformListener
-from visualization_msgs.msg import Marker, MarkerArray
 
 from lap_planner.build import BuildError, BuildParams, build_repeat_path
 from lap_planner.corridor import GridMap
-from lap_planner.fsm import BUILD, DONE, REPEAT, WAIT_START, LapFSM
+from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
 from lap_planner.tracker import PathTracker, TrackerParams
@@ -63,22 +64,15 @@ class LapPlanner(Node):
         dp = self.declare_parameter
         f = lambda n, v: float(dp(n, float(v)).value)  # noqa: E731
         self.enable_repeat = bool(dp('enable_repeat', False).value)
-        total_laps = int(dp('total_laps', 3).value)
         self.map_frame = str(dp('map_frame', 'map').value)
         self.base_frame = str(dp('base_frame', 'base_link').value)
         scan_topic = str(dp('scan_topic', '/scan').value)
-        graph_topic = str(dp('graph_topic', '/slam_toolbox/graph_visualization').value)
-        self.use_graph = bool(dp('use_graph', True).value)
         self.debug_dir = os.path.expanduser(str(dp('debug_dir', '~/.ros/lap_planner').value))
         self.rate_hz = f('rate_hz', 40.0)
         self.map_wait = f('map_wait', 2.5)
-        # 3바퀴를 센 뒤 이만큼 더 달린 다음 /race/done. 지도 좌표 출발선은 SLAM 오차만큼 실제 출발선과
-        # 어긋나므로(시뮬레이션에서 0.3 m), 결승선을 확실히 넘은 뒤 멈추게 한다.
-        self.done_extra = f('done_extra_distance', 1.5)
-        self.done_dist0 = None
-        self.race_done = False
+        self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
-        self.fsm = LapFSM(self.enable_repeat, total_laps, f('start_speed', 0.3))
+        self.fsm = LapFSM(self.enable_repeat, f('start_speed', 0.3))
         self.bp = BuildParams(
             seam_len=f('seam_len', 1.5), opt_ds=f('opt_ds', 0.2),
             car_half_width=f('car_half_width', 0.15), safety_margin=f('safety_margin', 0.10),
@@ -88,7 +82,7 @@ class LapPlanner(Node):
         self.tp = TrackerParams(
             wheelbase=f('wheelbase', 0.33), max_steer=f('max_steer', 0.4), predict_t=f('predict_t', 0.1),
             q_l1=f('q_l1', 0.5), m_l1=f('m_l1', 0.3), l1_min=f('l1_min', 0.5), l1_max=f('l1_max', 2.0),
-            car_half_width=self.bp.car_half_width,
+            car_half_width=self.bp.car_half_width, lane_margin=self.bp.margin,
             tf_max_age=f('tf_max_age', 0.2), max_lateral=f('max_lateral', 0.30),
             max_heading_deg=f('max_heading_deg', 35.0), max_jump=f('max_jump', 0.30),
             reengage_time=f('reengage_time', 1.0), reengage_lateral=f('reengage_lateral', 0.15),
@@ -102,42 +96,41 @@ class LapPlanner(Node):
         self.steer = 0.0
         self.mode = ''
         self.map_msg = None
-        self.map_count = 0
-        self.graph_nodes = None              # slam_toolbox 그래프 노드 (id 순서, 지도 좌표)
+        self.reference_msg = None
+        self.localization_ok = False
+        self.localization_stamp = None
         self.scan_xy = None
+        self.lane_paths = {}
         self.tracker = None
         self.build_req_t = None
-        self.build_req_count = 0
         self.build_thread = None
         self.build_out = None                # (ok, result or reason)
         self.build_lock = threading.Lock()
-        self.last_pose_xy = None
 
         self.create_subscription(Odometry, '/odom', self.on_odom, 20)
         self.create_subscription(AckermannDriveStamped, '/drive', self.on_drive, 20)
         self.create_subscription(String, '/mode', self.on_mode, 10)
-        # /map은 volatile로 구독: 발행자가 transient local이든 volatile이든 연결된다 (지도는 1초마다 갱신)
-        self.create_subscription(OccupancyGrid, '/map', self.on_map, QoSProfile(depth=1))
-        self.create_subscription(LaserScan, scan_topic, self.on_scan, qos_profile_sensor_data)
-        self.create_subscription(MarkerArray, graph_topic, self.on_graph, 1)
-
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.create_subscription(OccupancyGrid, '/map', self.on_map, latched)
+        self.create_subscription(Path, '/track_slam/reference', self.on_reference, latched)
+        self.create_subscription(Bool, '/track_slam/localization_ok', self.on_localization, 10)
+        self.create_subscription(LaserScan, scan_topic, self.on_scan, qos_profile_sensor_data)
+        self.create_subscription(Path, '/lane/left_path', lambda msg: self.on_lane_path(1, msg), 10)
+        self.create_subscription(Path, '/lane/right_path', lambda msg: self.on_lane_path(-1, msg), 10)
         self.pub_path = self.create_publisher(Path, '/lap_planner/path', latched)
         self.pub_rec = self.create_publisher(Path, '/lap_planner/recorded_path', QoSProfile(depth=1))
         self.pub_state = self.create_publisher(String, '/lap_planner/state', 10)
         self.pub_lap = self.create_publisher(Int32, '/lap', 10)
         self.pub_drive = self.create_publisher(AckermannDriveStamped, '/repeat/drive', 10)
         self.pub_active = self.create_publisher(Bool, '/repeat/active', 10)
-        self.pub_done = self.create_publisher(Bool, '/race/done', 10)
 
         self.tick = 0
         self.t_last_slow = 0.0
-        self.t_last_done = 0.0
         self.t_last_tfwarn = 0.0
         self.active_time = 0.0
         self.create_timer(1.0 / self.rate_hz, self.step)
         self.get_logger().info(
-            f'lap_planner 시작: 반복 주행 {"켬" if self.enable_repeat else "끔"}, {total_laps}바퀴, '
+            f'lap_planner 시작: 반복 주행 {"켬" if self.enable_repeat else "끔"}, '
             f'margin {self.bp.margin:.2f} m, v_cap {self.bp.v_cap} m/s')
 
     # ------------------------------------------------------------------ 입력
@@ -150,17 +143,24 @@ class LapPlanner(Node):
     def on_mode(self, msg):
         self.mode = msg.data
 
+    def on_lane_path(self, side, msg):
+        if msg.header.frame_id != self.base_frame:
+            self.lane_paths.pop(side, None)
+            return
+        points = np.array([(p.pose.position.x, p.pose.position.y) for p in msg.poses], dtype=float).reshape(-1, 2)
+        points = points[np.isfinite(points).all(axis=1)]
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        self.lane_paths[side] = (stamp, points[np.argsort(points[:, 0])])
+
     def on_map(self, msg):
         self.map_msg = msg
-        self.map_count += 1
 
-    def on_graph(self, msg):
-        """slam_toolbox 그래프 시각화: ns 'slam_toolbox' 구(SPHERE) = 보정된 노드 위치 (id = 추가 순서)."""
-        nodes = [(m.id, m.pose.position.x, m.pose.position.y) for m in msg.markers
-                 if m.ns == 'slam_toolbox' and m.type == Marker.SPHERE and m.action == Marker.ADD]
-        if nodes:
-            nodes.sort()
-            self.graph_nodes = np.array([(x, y) for _, x, y in nodes], dtype=float)
+    def on_reference(self, msg):
+        self.reference_msg = msg
+
+    def on_localization(self, msg):
+        self.localization_ok = msg.data
+        self.localization_stamp = self.get_clock().now()
 
     def on_scan(self, msg):
         if self.fsm.state != REPEAT:
@@ -189,7 +189,7 @@ class LapPlanner(Node):
             now = time.monotonic()
             if now - self.t_last_tfwarn > 5.0:
                 self.t_last_tfwarn = now
-                self.get_logger().warn(f'TF {self.map_frame} → {self.base_frame} 없음 (slam_toolbox 확인): {e}')
+                self.get_logger().warn(f'TF {self.map_frame} → {self.base_frame} 없음 (track_slam 확인): {e}')
             return None
         age = (self.get_clock().now() - Time.from_msg(tf.header.stamp)).nanoseconds * 1e-9
         t = tf.transform.translation
@@ -201,20 +201,18 @@ class LapPlanner(Node):
         p0 = self.recorder.p0.copy()
         map_msg = self.map_msg
         bp = self.bp
-        # 기준선 출처: slam_toolbox 그래프(지도와 같은 보정된 위치)를 우선, 없으면 TF로 기록한 경로.
-        # TF 기록은 loop closure 전 위치라, SLAM이 1바퀴 도중 잠깐 틀렸다면 최종 지도와 어긋난다.
-        lap_graph = None
-        if self.use_graph and self.graph_nodes is not None:
-            lap_graph = lap_from_graph(self.graph_nodes, p0, self.recorder.min_lap_length)
-        lap_xy, source = (lap_graph, 'graph') if lap_graph is not None else (lap_tf, 'tf')
+        graph_points = np.array([(p.pose.position.x, p.pose.position.y)
+                                 for p in self.reference_msg.poses], dtype=float)
+        lap_graph = lap_from_graph(graph_points, p0, self.recorder.min_lap_length)
+        source = 'graph'
 
         def work():
             res, err = None, ''
             try:
-                if map_msg is None:
-                    raise BuildError('지도(/map)를 한 번도 받지 못함')
+                if lap_graph is None:
+                    raise BuildError('확정 지도에서 닫힌 첫 바퀴 경로를 찾지 못함')
                 grid = GridMap.from_msg(map_msg)
-                res = build_repeat_path(lap_xy, p0, grid, bp)
+                res = build_repeat_path(lap_graph, p0, grid, bp)
                 out = (True, res)
             except BuildError as e:
                 err = str(e)
@@ -229,8 +227,7 @@ class LapPlanner(Node):
         self.build_thread = threading.Thread(target=work, daemon=True)
         self.build_thread.start()
         self.get_logger().info(
-            f'경로 생성 시작: 기준선 출처 {source} ({len(lap_xy)}점, TF 기록 {len(lap_tf)}점, '
-            f'그래프 노드 {0 if self.graph_nodes is None else len(self.graph_nodes)}개), 지도 {"있음" if map_msg else "없음"}')
+            f'경로 생성 시작: 확정 지도, 그래프 노드 {len(graph_points)}개, TF 기록 {len(lap_tf)}점')
 
     def save_debug(self, lap_tf, lap_graph, source, p0, map_msg, res, err):
         """경로 생성 입력·결과를 debug_dir에 저장 (실차에서 실패해도 노트북에서 분석할 수 있게)."""
@@ -297,35 +294,46 @@ class LapPlanner(Node):
                 self.fsm.started()
                 self.get_logger().info(f'출발 감지: 출발선 ({x:.2f}, {y:.2f}), 방향 {math.degrees(yaw):.0f}°')
                 self.log_state()
-            elif st != WAIT_START and self.tick % 2 == 0:   # 20 Hz 기록 (DONE 뒤에도 초과 주행 거리 측정)
+            elif st != WAIT_START and self.tick % 2 == 0:   # 20 Hz 기록
                 if self.recorder.update(x, y, yaw, now, self.mode):
                     self.get_logger().info(
                         f'🏁 {self.recorder.laps}바퀴 완료 (누적 {self.recorder.total_dist:.1f} m)')
                     self.pub_lap.publish(Int32(data=self.recorder.laps))
                     if self.fsm.lap_completed(self.recorder.laps):
-                        if self.fsm.state == BUILD:
-                            self.build_req_t = now
-                            self.build_req_count = self.map_count
-                        if self.fsm.state == DONE:
-                            self.done_dist0 = self.recorder.total_dist
+                        self.build_req_t = now
                         self.log_state()
 
         st = self.fsm.state
         if st == BUILD:
             if self.build_thread is None:
-                if self.map_count > self.build_req_count or now - self.build_req_t >= self.map_wait:
+                if (self.map_msg is not None and self.reference_msg is not None
+                        and self.map_msg.header.frame_id == self.reference_msg.header.frame_id == self.map_frame
+                        and self.map_msg.header.stamp == self.reference_msg.header.stamp):
                     self.start_build()
+                elif now - self.build_req_t >= self.map_wait:
+                    self.get_logger().warn('확정 지도·경로 대기 시간 초과. 반응형 주행 유지')
+                    self.fsm.build_finished(False)
+                    self.log_state()
             elif not self.build_thread.is_alive():
                 self.finish_build()
 
         st = self.fsm.state
         if st == REPEAT and self.tracker is not None:
-            if pose is None:
+            pose_usable = (self.localization_ok and self.localization_stamp is not None
+                           and 0 <= (now_ros - self.localization_stamp).nanoseconds < 300_000_000)
+            if pose is None or not pose_usable:
+                self.tracker.active = False
+                self.tracker.healthy_since = None
                 self.publish_active(False)
             else:
                 x, y, yaw, age = pose
+                lane_edges = [
+                    (side, points) for side, (stamp, points) in self.lane_paths.items()
+                    if -0.05 <= now - stamp <= self.lane_path_timeout and len(points) >= 2
+                ]
                 v, s, active, reason, changed = self.tracker.step(
-                    now, x, y, yaw, self.speed, self.steer, age, self.scan_xy)
+                    now, x, y, yaw, self.speed, self.steer, age, self.scan_xy,
+                    lane_edges=lane_edges, lane_required=self.mode == 'LANE')
                 out = AckermannDriveStamped()
                 out.header.stamp = now_ros.to_msg()
                 out.header.frame_id = self.base_frame
@@ -343,21 +351,11 @@ class LapPlanner(Node):
         else:
             self.publish_active(False)
 
-        if st == DONE and not self.race_done and self.done_dist0 is not None:
-            if self.recorder.total_dist - self.done_dist0 >= self.done_extra:
-                self.race_done = True
-                self.get_logger().info(f'🏁 결승선 지나 {self.done_extra} m 더 주행 → /race/done')
-        if self.race_done and now - self.t_last_done >= 0.5:
-            self.t_last_done = now
-            self.pub_done.publish(Bool(data=True))
-
-        if now - self.t_last_slow >= 1.0:          # 1 Hz: 상태, 바퀴, 미리보기 경로, race/done=false
+        if now - self.t_last_slow >= 1.0:          # 1 Hz: 상태, 바퀴, 미리보기 경로
             self.t_last_slow = now
             self.pub_state.publish(String(data=st))
             self.pub_lap.publish(Int32(data=self.recorder.laps))
-            if not self.race_done:
-                self.pub_done.publish(Bool(data=False))
-            if self.recorder.started and st not in (DONE,):
+            if self.recorder.started:
                 self.pub_rec.publish(make_path(self.recorder.preview_xy(), self.map_frame, now_ros.to_msg()))
             if st == REPEAT and self.tracker is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
                 self.get_logger().info(

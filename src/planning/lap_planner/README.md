@@ -1,20 +1,19 @@
-# lap_planner — 1바퀴 학습 → 2·3바퀴 반복
+# lap_planner — 첫 바퀴 학습 후 반복 주행
 
-구현명세서 7.2. 1바퀴는 반응형 주행(duct_follower + lane_follower)으로 달리며 지도와 경로를 모으고,
-1바퀴 끝에 지도 통로 안에서 SLSQP로 최소 곡률 경로를 만든 뒤, 2·3바퀴 LiDAR 구간을 그 경로로 달린다.
+구현명세서 7.2. 1바퀴는 융합 벽을 따르는 반응형 주행으로 지도와 경로를 모은다.
+1바퀴가 끝나면 지도 통로 안에서 SLSQP로 전체 트랙의 최소 곡률 경로를 만든다.
+`repeat` 프로파일은 두 번째 바퀴부터 추종 상태가 정상인 동안 카메라·덕트 구간 모두에서 그 경로를 선택한다.
 
 ## 상태
 
-`WAIT_START → RECORD → BUILD → REPEAT(enable_repeat) / RECORD_ONLY / FAILED → DONE`
+`WAIT_START → RECORD → BUILD → REPEAT(enable_repeat) / RECORD_ONLY / FAILED`
 
-- 어느 상태에서든 차는 lap_planner 때문에 멈추지 않는다. REPEAT 외에는 `/repeat/active = false`.
-- 3바퀴를 센 뒤 `done_extra_distance`(1.5 m)를 더 달리고 `/race/done = true` → mode_manager가 정지.
-  (지도 좌표 출발선이 SLAM 오차만큼 실제와 어긋나도 결승선을 넘고 멈추게)
+- `REPEAT`에서 추종 조건을 충족하면 `/repeat/active = true`다.
+- `/lap`은 주행 중 계속 집계한다. 세 바퀴가 끝나면 실차 운전자가 조이스틱의 STOP으로 정지한다.
 
 ## 경로 생성 (1바퀴 끝, 별도 스레드)
 
-1. 기준선: slam_toolbox 그래프 노드(`/slam_toolbox/graph_visualization`, 지도와 같은 보정된 위치)에서 1바퀴 구간.
-   못 받으면 TF로 기록한 경로. (TF 기록은 loop closure 전 위치라 최종 지도와 어긋날 수 있다)
+1. 같은 시각의 확정 `/map`과 `/track_slam/reference`를 받고 보정된 첫 바퀴 구간을 기준선으로 사용한다. 대기 시간 안에 받지 못하면 반응형 주행을 유지한다.
 2. 출발점에서 자르고 이음매 섞기 → 0.2 m 재샘플 → 평활
 3. 지도 통로: 법선 방향 폭 ∩ 여유 거리(distance transform) ≥ margin
 4. SLSQP 최소 곡률 (목적 Σ‖p_{i+1}−2p_i+p_{i−1}‖² + w_dev Σd²)
@@ -25,15 +24,16 @@
 ```python
 import numpy as np
 d = np.load('build_20261217_101530.npz')
-print(d['source'], d['error'])          # 기준선 출처(graph/tf), 실패 이유
+print(d['source'], d['error'])          # 기준선 출처, 실패 이유
 d['map'], d['map_info']                  # 점유 격자, [해상도, 원점 x, 원점 y]
 d['lap_tf'], d.get('lap_graph'), d.get('path'), d.get('speeds')
 ```
 
-## 2·3바퀴 안전 복귀
+## 반복 주행 중 반응형 복귀
 
-하나라도 해당하면 반응형으로 (`/repeat/active = false`): TF 0.2 s 지연, 횡오차 0.3 m, 방향 35°, 위치 점프 0.3 m,
+하나라도 해당하면 반응형으로 (`/repeat/active = false`): 고정 지도 위치 추정 실패 또는 0.3 s 갱신 지연, TF 0.2 s 지연, 횡오차 0.3 m, 방향 35°, 위치 점프 0.3 m,
 경로 앞 0.3~2.0 m에 지도에 없던 스캔 점 3개 이상(지도 벽·박스에서 0.1 m 안의 점은 제외).
+카메라 차선과 예상 궤적 사이의 여유가 `car_half_width + safety_margin`보다 작거나, `LANE` 모드에서 비교 가능한 최신 경계가 없어도 복귀한다.
 다시 쓰려면 1 s 연속 정상 + 횡오차 < `reengage_lateral`.
 
 ## bag 재생으로 확인 (구현명세서 10.2)

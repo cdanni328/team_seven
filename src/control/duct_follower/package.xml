@@ -3,7 +3,7 @@
 <package format="3">
   <name>duct_follower</name>
   <version>0.1.0</version>
-  <description>원본 LiDAR 통로와 카메라 중심선을 추종하는 공통 주행 제어기</description>
+  <description>카메라 차선과 LiDAR 벽을 융합한 스캔을 추종하는 주행 제어기</description>
   <maintainer email="todo@todo.todo">team_seven</maintainer>
   <license>Apache-2.0</license>
 

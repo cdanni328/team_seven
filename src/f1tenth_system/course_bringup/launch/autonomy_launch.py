@@ -39,14 +39,14 @@ def generate_launch_description():
         DeclareLaunchArgument('profile', default_value='safe',
                               description='safe(1차 시도) / repeat(2차 시도) / fast'),
         DeclareLaunchArgument('use_slam', default_value='true',
-                              description='false면 slam_toolbox, lap_planner를 띄우지 않음'),
+                              description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_sim_time', default_value='false',
                               description='bag 재생(--clock)이면 true'),
         # 인지
         node('lane_perception', 'lane_perception_node', 'lane_perception'),
-        # 차선 가상 벽은 SLAM 지도와 카메라·덕트 경계의 저속 연결에 쓴다.
+        # 차선 가상 벽을 전 구간의 반응형 주행과 SLAM에 쓴다.
         node('lane_scan_fusion', 'lane_scan_fusion_node', 'lane_scan_fusion'),
-        # 원본 LiDAR 통로와 카메라 중심선을 같은 추종기에서 처리한다.
+        # 융합 스캔으로 통과 방향을 정하고, 원본 스캔으로 장애물 속도 상한을 계산한다.
         node('duct_follower', 'duct_follower_node', 'duct_follower'),
         node('mode_manager', 'mode_manager_node', 'mode_manager'),
         # SLAM + 판단

@@ -27,10 +27,9 @@ duct_follower:
     rate_hz: 40.0         # mode_manager rate_hz와 같게
     predict_t: 0.1        # 지연 보상 [s]. 실측 지연에 맞춤. 0이면 끔
     scan_timeout: 0.25
-    scan_topic: /scan             # 덕트 목표와 공통 장애물 속도 제한
-    fused_scan_topic: /scan_fused # 카메라 중심선이 짧아진 구간의 저속 연결
+    scan_topic: /scan             # 실제 장애물 속도 제한
+    fused_scan_topic: /scan_fused # 전 구간의 통과 방향 계산
     lane_timeout: 0.25
     lane_min_path: 1.0
-    lane_transition_speed: 0.65
     drive_feedback_topic: /drive
     out_topic: /duct/drive

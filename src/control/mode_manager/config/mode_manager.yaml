@@ -21,7 +21,6 @@ mode_manager:
     require_speed_limit: true # 원본 LiDAR 유실 또는 장애물로 속도 제한이 0이면 정지
     # 반복 주행 (lap_planner, 구현명세서 8장). 프로파일 repeat.yaml에서 use_repeat을 켠다.
     use_repeat: false         # /repeat/drive 사용 (DUCT 모드에서만, repeat_in_lane이면 LANE에서도)
-    repeat_in_lane: false     # 미션 규정(카메라 차선 추종) 확인 전까지 false
-    stop_on_done: true        # /race/done(3바퀴 완료)이면 정지
+    repeat_in_lane: false     # repeat 프로파일에서 켜 전 구간 반복 경로 추종
     repeat_trust: 0.25        # /repeat/active=true를 믿는 시간 [s]
-    lane_mode_command: lane   # 공통 추종기의 카메라 구간 명령
+    lane_mode_command: duct   # 전 구간에서 공통 융합 스캔 명령을 선택

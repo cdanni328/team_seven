@@ -1,4 +1,4 @@
-"""mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive (+ /repeat/drive, /repeat/active, /race/done) → /drive (하나만), /mode, /source
+"""mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive (+ /repeat/drive, /repeat/active) → /drive (하나만), /mode, /source
 /drive를 내보내는 노드는 이것 하나뿐이어야 한다 (ackermann_mux가 /teleop보다 낮은 우선순위로 받음)."""
 import time
 
@@ -21,7 +21,7 @@ class ModeManager(Node):
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
-        for n in ['use_repeat', 'repeat_in_lane', 'stop_on_done']:
+        for n in ['use_repeat', 'repeat_in_lane']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
         kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()
@@ -40,11 +40,11 @@ class ModeManager(Node):
         self.create_subscription(LaserScan, self.declare_parameter('scan_topic', '/scan').value,
                                  self.on_scan, qos_profile_sensor_data)
         self.create_subscription(AckermannDriveStamped, '/duct/drive', self.on_duct, 10)
-        self.create_subscription(AckermannDriveStamped, '/lane/drive', self.on_lane, 10)
+        if self.p.lane_mode_command == 'lane':
+            self.create_subscription(AckermannDriveStamped, '/lane/drive', self.on_lane, 10)
         self.create_subscription(Bool, '/lane/ok', self.on_lane_ok, 10)
         self.create_subscription(AckermannDriveStamped, '/repeat/drive', self.on_repeat, 10)
         self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
-        self.create_subscription(Bool, '/race/done', self.on_race_done, 10)
         if self.require_speed_limit:
             self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
         self.pub = self.create_publisher(AckermannDriveStamped, '/drive', 10)
@@ -57,7 +57,7 @@ class ModeManager(Node):
         self.get_logger().info(
             f'mode_manager 시작: 처음 모드 {self.p.initial_mode}, 반복 주행 {"사용" if self.p.use_repeat else "안 씀"}'
             f'{" (LANE 포함)" if self.p.use_repeat and self.p.repeat_in_lane else ""}, '
-            f'LANE 모드 명령 /{self.p.lane_mode_command}/drive')
+            f'카메라 구간 반응형 명령 /{self.p.lane_mode_command}/drive')
 
     def on_scan(self, msg):
         self.scan, self.scan_t = (list(msg.ranges), msg.angle_min, msg.angle_increment), time.monotonic()
@@ -79,11 +79,6 @@ class ModeManager(Node):
 
     def on_repeat_active(self, msg):
         self.logic.on_repeat_active(time.monotonic(), msg.data)
-
-    def on_race_done(self, msg):
-        if msg.data and not self.logic.race_done:
-            self.get_logger().info('🏁 /race/done 수신' + (' → 정지' if self.p.stop_on_done else ' (stop_on_done=false, 계속 주행)'))
-        self.logic.on_race_done(msg.data)
 
     def step(self):
         now = time.monotonic()

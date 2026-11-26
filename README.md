@@ -60,7 +60,7 @@ source install/setup.bash
 - `--symlink-install`로 빌드하면 yaml·launch 수정이 재빌드 없이 반영된다.
 - YDLIDAR SDK는 `src/third_party/`에 있어 위 `colcon build` 한 번으로 SDK → 드라이버 순서로 빌드된다.
   공식 안내처럼 `sudo make install`로 `/usr/local`에 설치할 필요가 없다.
-- 인지·판단 패키지용 의존성(`slam_toolbox`, `cv_bridge`, scipy, OpenCV, pytest)도 `install_deps.sh`에 들어 있다.
+- `install_deps.sh`가 인지·판단 의존성을 설치한다. `track_slam`은 워크스페이스의 Karto 소스와 Ceres를 빌드한다.
   예전에 `install_deps.sh`를 이미 실행한 Jetson은 추가된 것만 설치하면 된다:
   ```bash
   sudo apt install -y ros-humble-slam-toolbox ros-humble-cv-bridge python3-scipy python3-opencv python3-pytest
@@ -155,18 +155,21 @@ VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는
 
 ```bash
 ros2 launch course_bringup race_launch.py profile:=safe      # 1차 시도: 반응형 안전 프로파일
-ros2 launch course_bringup race_launch.py profile:=repeat    # 2차 시도: 1바퀴 학습 → 2·3바퀴 반복
+ros2 launch course_bringup race_launch.py profile:=repeat    # 2차 시도: 첫 바퀴 학습 후 반복 주행
 ros2 launch course_bringup race_launch.py profile:=fast      # repeat 검증이 안 됐을 때 2차 시도
 ```
 
 - `bringup_launch.py`(센서·VESC·조이스틱·mux)와 `autonomy_launch.py`(인지·SLAM·경로 계획·공통 추종·명령 선택)를 함께 띄운다.
-- 공통 추종기 `duct_follower`는 카메라 중심선과 원본 LiDAR로 고른 통과 방향을 같은 Pure Pursuit로 추종한다.
-  카메라 차선 경계는 조향 검증에 쓰고, 융합 스캔은 SLAM과 차선 끝의 저속 연결에 쓴다.
+- `duct_follower`는 카메라 차선과 LiDAR 벽을 합친 `/scan_fused`에서 빈 공간을 골라 전 구간에서 Pure Pursuit로 추종한다.
+  원본 `/scan`은 최종 속도의 장애물 감속·정지 상한에 쓴다.
+- `track_slam`은 첫 바퀴 지도에 검증된 루프 폐합을 한 번 적용한 뒤, 고정 지도에서 위치를 추정한다.
+- `repeat`는 확정 지도와 보정된 첫 바퀴 기록으로 전체 경로를 최적화한다. 두 번째 바퀴부터 추종 가능한 동안 카메라·덕트 양쪽에 그 경로를 쓰고, 추종 상태가 나빠지면 융합 벽을 따르는 반응형 주행으로 복귀한다.
+  반복 추종의 예상 궤적과 현재 카메라가 관측한 차선 경계 사이의 여유가 부족해도 반응형 주행으로 복귀한다.
 - 프로파일(`config/profiles/*.yaml`)은 노드별 속도·반복 주행 켜기만 덮어쓴다. 시연 현장에서는 코드가 아니라 `profile`만 바꾼다.
-- 3바퀴를 세고 1.5 m 더 달리면 `/race/done`으로 정지한다. 조이스틱은 언제나 우선.
+- 랩 수는 계속 집계한다. 실차는 세 바퀴를 마치면 운전자가 조이스틱의 STOP으로 정지한다.
 - RViz는 `use_rviz:=true` 또는 노트북에서 `rviz2 -d install/course_bringup/share/course_bringup/rviz/race.rviz`로 연다.
   빨간 화살표는 현재 odom, 분홍색 선은 카메라 차선과 중심선, 연두색 점은 원본 LiDAR다.
-- 확인 토픽: `/mode`(DUCT/LANE), `/source`(duct/lane/repeat/stop), `/lap_planner/state`, `/lap`
+- 확인 토픽은 `/mode`(DUCT/LANE), `/source`(기본 구성에서 duct/repeat/stop), `/lap_planner/state`, `/lap`이다.
 - 실차 전에: 카메라 `bev_calibrator`·`hsv_tuner`(lane_perception), 차폭·휠베이스·최대 조향각을 각 노드 yaml에.
   경로 생성 기록은 `~/.ros/lap_planner/`에 남는다 (src/planning/lap_planner/README.md).
 
@@ -177,7 +180,7 @@ ros2 launch course_sim sim_launch.py                  # repeat 프로파일, RVi
 ros2 launch course_sim sim_launch.py profile:=safe box_seed:=7 odom_scale:=1.02 gyro_bias:=0.002
 ```
 
-공지 트랙 모양에서 실제 자율주행 스택을 돌린다. `rviz_world` 창은 실제 트랙·차량·궤적(색 = 명령 출처),
+공지 트랙 모양에서 실제 자율주행 스택을 돌린다. `rviz_world` 창은 실제 트랙·차량·궤적(색 = 구간과 명령 출처),
 `rviz_vehicle` 창은 실차 화면(SLAM 지도가 실시간으로 그려짐). `ROS_LOCALHOST_ONLY=1`을 강제하므로 차량에 명령이 가지 않는다.
 자세한 내용은 [src/course_sim/README.md](src/course_sim/README.md).
 
