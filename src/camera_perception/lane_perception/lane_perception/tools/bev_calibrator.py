@@ -6,6 +6,12 @@
   ros2 run lane_perception bev_calibrator                       # 카메라 토픽에서 (c로 화면 정지)
   ros2 run lane_perception bev_calibrator --image frame.png     # 저장된 사진에서
   옵션: --topic /camera/image_raw  --process-width 640  --output <경로>  --reach 3.0
+        --camera-info-topic /camera/camera_info   (토픽 모드 왜곡 보정용, 기본)
+        --camera-info <ost.yaml>                 (사진 모드 왜곡 보정용, 또는 토픽 대신 파일)
+        --no-undistort                           (왜곡 보정 없이 원본 픽셀로. 권장하지 않음)
+
+기본은 camera_info(K, D)로 렌즈 왜곡을 보정한 영상을 띄우고, 그 위에서 찍은 점으로 homography를 만들어
+rectified: true로 저장한다. lane_perception_node와 bev_view도 같은 camera_info로 보정한 뒤 이 H를 쓴다.
 
 창 조작: c = 지금 화면 정지(토픽 모드), 왼쪽 클릭 = 꼭짓점 추가(4개), r = 다시, Enter = 확정, q = 취소.
 확정하면 터미널에서 각 점의 x y [m]를 입력한다. 결과는 --output(기본: 워크스페이스 루트에서 실행하면
@@ -20,7 +26,8 @@ import sys
 import cv2
 import numpy as np
 
-from lane_perception.geometry import Homography, compute_homography, ground_to_pixels, pixels_to_ground, save_homography
+from lane_perception.geometry import (Homography, Undistorter, compute_homography, ground_to_pixels, load_camera_info_yaml,
+                                      pixels_to_ground, save_homography, undistorter_from_info)
 
 WIN = 'bev_calibrator (c: 정지, 클릭: 점, r: 다시, Enter: 확정, q: 취소)'
 
@@ -37,39 +44,58 @@ def resize(img, width):
     return cv2.resize(img, (width, int(round(h * width / float(w)))), interpolation=cv2.INTER_AREA)
 
 
-def grab_from_topic(topic, width):
-    """토픽 영상을 보여 주다가 c를 누르면 그 프레임을 돌려준다 (q면 None)."""
+def grab_from_topic(topic, width, info_topic=None, und=None):
+    """토픽 영상을 보여 주다가 c를 누르면 그 프레임을 돌려준다 (q면 None).
+
+    info_topic이 있으면 camera_info로 Undistorter를 만들어 보정 영상을 보여 주고 (보정 프레임, und)를 돌려준다.
+    und를 직접 주면(파일에서 읽은 camera_info) 그것으로 보정한다.
+    """
     import rclpy
     from cv_bridge import CvBridge
     from rclpy.qos import QoSProfile
-    from sensor_msgs.msg import Image
+    from sensor_msgs.msg import CameraInfo, Image
 
     rclpy.init()
     node = rclpy.create_node('bev_calibrator')
     bridge = CvBridge()
-    latest = {'img': None}
+    latest = {'img': None, 'und': und}
 
     def cb(msg):
         latest['img'] = resize(bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8'), width)
 
+    def on_info(msg):
+        if latest['und'] is None and msg.width > 0 and abs(msg.k[0]) > 1e-9:
+            latest['und'] = Undistorter(msg.k, msg.d, msg.p, msg.width, msg.height, width, msg.distortion_model)
+            print(f'camera_info 받음 ({msg.width}x{msg.height}, {msg.distortion_model}): 왜곡 보정 영상을 표시합니다')
+
     node.create_subscription(Image, topic, cb, QoSProfile(depth=1))  # 큰 영상은 reliable로 (node.py 참고)
+    if info_topic and und is None:
+        node.create_subscription(CameraInfo, info_topic, on_info, QoSProfile(depth=1))
+        print(f'{info_topic} 기다리는 중 (왜곡 보정용)')
     print(f'{topic} 구독 중. 바닥 직사각형이 잘 보이면 c를 누르세요')
     frame = None
+    need_und = bool(info_topic) or und is not None
     try:
         while rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0.02)
-            if latest['img'] is not None:
-                cv2.imshow(WIN, latest['img'])
+            img = latest['img']
+            if img is not None and latest['und'] is not None:
+                img = latest['und'].rectify_image(img)
+            if img is not None:
+                cv2.imshow(WIN, img)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord('c') and latest['img'] is not None:
-                frame = latest['img'].copy()
+            if key == ord('c') and img is not None:
+                if need_und and latest['und'] is None:
+                    print('아직 camera_info가 없습니다 (flir_camera.yaml camerainfo_url 확인). 기다리거나 --no-undistort')
+                    continue
+                frame = img.copy()
                 break
             if key in (ord('q'), 27):
                 break
     finally:
         node.destroy_node()
         rclpy.try_shutdown()
-    return frame
+    return frame, latest['und']
 
 
 def click_points(frame):
@@ -144,19 +170,37 @@ def main():
     ap.add_argument('--process-width', type=int, default=640)
     ap.add_argument('--output', default=default_output())
     ap.add_argument('--reach', type=float, default=3.0, help='roi_top_ratio 권장값 계산 기준 거리 [m]')
+    ap.add_argument('--camera-info-topic', default='/camera/camera_info', help='왜곡 보정용 camera_info 토픽')
+    ap.add_argument('--camera-info', help='camera_info yaml (ost.yaml 형식). 사진 모드에서 왜곡 보정할 때 필수')
+    ap.add_argument('--no-undistort', action='store_true', help='왜곡 보정 없이 원본 픽셀로 (권장하지 않음)')
     args = ap.parse_args(argv)
 
+    und = None
+    if not args.no_undistort and args.camera_info:
+        und = undistorter_from_info(load_camera_info_yaml(args.camera_info), args.process_width)
     if args.image:
         img = cv2.imread(args.image)
         if img is None:
             print(f'사진을 읽지 못함: {args.image}')
             return 1
+        if not args.no_undistort and und is None:
+            print('사진 모드에서 왜곡 보정하려면 --camera-info <ost.yaml> 이 필요합니다 (또는 --no-undistort)')
+            return 1
         frame = resize(img, args.process_width)
+        if und is not None:
+            if (img.shape[1], img.shape[0]) != und.source_size:
+                print(f'사진 크기 {img.shape[1]}x{img.shape[0]} 가 camera_info {und.source_size} 와 다릅니다')
+                return 1
+            frame = und.rectify_image(frame)
     else:
-        frame = grab_from_topic(args.topic, args.process_width)
+        info_topic = None if args.no_undistort else args.camera_info_topic
+        frame, und = grab_from_topic(args.topic, args.process_width, info_topic, und)
     if frame is None:
         print('취소')
         return 1
+    rectified = und is not None
+    print('왜곡 보정 영상 기준으로 homography를 만듭니다 (rectified: true)' if rectified else
+          '경고: 왜곡 보정 없이 원본 픽셀로 homography를 만듭니다 (rectified: false)')
 
     pts = click_points(frame)
     cv2.destroyAllWindows()
@@ -170,12 +214,14 @@ def main():
         print(f'실패: {e}')
         return 1
     h, w = frame.shape[:2]
-    hom = Homography(H, w, h)
+    hom = Homography(H, w, h, rectified=rectified)
     back, ok = pixels_to_ground(hom, pts)
     err = np.max(np.hypot(*(back - np.asarray(ground)).T)) if ok.all() else float('inf')
     print(f'\n대응점 재투영 오차 최대 {err * 1000:.2f} mm')
 
     uv, ok = ground_to_pixels(hom, [[args.reach, 0.0]])
+    if ok[0] and und is not None:
+        uv = und.rect_to_raw(uv)                 # roi_top_ratio는 원본 영상 기준
     if ok[0] and 0.0 <= uv[0, 1] < h:
         print(f'정면 {args.reach} m가 화면 v={uv[0, 1]:.0f} → roi_top_ratio 권장값 {max(0.0, uv[0, 1] / h - 0.02):.2f}')
     else:
@@ -187,8 +233,9 @@ def main():
     cv2.destroyAllWindows()
 
     note = (f'bev_calibrator로 생성: {datetime.datetime.now():%Y-%m-%d %H:%M}\n'
-            f'처리 해상도 {w}x{h} 픽셀 -> base_link 바닥 좌표 [m]')
-    save_homography(args.output, H, w, h, pts, ground, calibrated=True, note=note)
+            f'처리 해상도 {w}x{h} ' + ('왜곡 보정(rectified) 픽셀' if rectified else '원본 픽셀') +
+            ' -> base_link 바닥 좌표 [m]')
+    save_homography(args.output, H, w, h, pts, ground, calibrated=True, note=note, rectified=rectified)
     print(f'저장: {os.path.abspath(args.output)}')
     return 0
 

@@ -1,6 +1,7 @@
 """lane_perception: /camera/image_raw → /lane/center_path, /lane/left_path, /lane/right_path (+ 디버그 이미지)
 
 모든 Path는 frame base_link (x 앞, y 왼쪽), 점은 차에서 가까운 순, header.stamp는 이미지 stamp.
+homography가 rectified: true면 camera_info(K, D)로 마스크 픽셀의 렌즈 왜곡을 보정한 뒤 바닥으로 바꾼다.
 차선을 못 찾으면 빈 Path를 발행한다 (lane_follower가 '놓침'으로 처리).
 """
 import os
@@ -16,10 +17,10 @@ from nav_msgs.msg import Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import QoSProfile
-from sensor_msgs.msg import CompressedImage, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 from std_msgs.msg import Header
 
-from lane_perception.geometry import ground_to_pixels, load_homography, pixels_to_ground
+from lane_perception.geometry import Undistorter, ground_to_pixels, load_homography, pixels_to_ground
 from lane_perception.lanes import LaneDetector, LaneParams
 from lane_perception.masks import make_backend
 
@@ -48,6 +49,7 @@ class LanePerception(Node):
         super().__init__('lane_perception')
         dp = self.declare_parameter
         image_topic = dp('image_topic', '/camera/image_raw').value
+        camera_info_topic = dp('camera_info_topic', '/camera/camera_info').value
         backend_name = str(dp('mask_backend', 'hsv').value)
         self.process_width = int(dp('process_width', 640).value)
         self.roi_top_ratio = float(dp('roi_top_ratio', 0.45).value)
@@ -78,6 +80,8 @@ class LanePerception(Node):
         self.det = LaneDetector(lp)
         self.bridge = CvBridge()
 
+        self.und = None              # rectified homography일 때 camera_info로 만든다
+        self.info_key = None
         self.hom = None
         path = resolve_share_path(homography_file)
         try:
@@ -91,8 +95,12 @@ class LanePerception(Node):
             if self.hom.width != self.process_width:
                 self.get_logger().error(
                     f'homography 해상도 {self.hom.width}x{self.hom.height} 와 process_width {self.process_width} 가 다릅니다')
-            else:
+            elif not self.hom.rectified:
                 self.log_roi_reach()
+            if self.hom.calibrated and not self.hom.rectified:
+                self.get_logger().warn(
+                    'homography가 왜곡 보정 없이(rectified: false) 만들어졌습니다. 렌즈 왜곡 때문에 보정점 밖은 '
+                    '수 cm 이상 틀어질 수 있습니다. camera_info를 연결한 뒤 bev_calibrator를 다시 실행하세요')
 
         self.pub_center = self.create_publisher(Path, '/lane/center_path', 10)
         self.pub_left = self.create_publisher(Path, '/lane/left_path', 10)
@@ -105,6 +113,9 @@ class LanePerception(Node):
         # spinnaker 드라이버는 image_transport 기본 QoS(reliable)로 발행하므로 연결된다.
         # depth 1: 처리가 밀리면 오래된 영상은 버리고 최신 영상만 처리.
         self.create_subscription(Image, image_topic, self.on_image, QoSProfile(depth=1))
+        if self.hom is not None and self.hom.rectified:
+            self.create_subscription(CameraInfo, camera_info_topic, self.on_camera_info, QoSProfile(depth=1))
+            self.get_logger().info(f'왜곡 보정 사용: {camera_info_topic} 의 K, D로 마스크 픽셀을 보정합니다')
 
         self.last_debug = 0.0
         self.stat_t0 = time.monotonic()
@@ -114,10 +125,36 @@ class LanePerception(Node):
             f'lane_perception 시작: 입력 {image_topic}, 마스크 {backend_name}, 처리 폭 {self.process_width}px, '
             f'차선 폭 {lp.lane_width} m')
 
+    def on_camera_info(self, msg):
+        key = (msg.width, msg.height, tuple(msg.k), tuple(msg.d), tuple(msg.p), msg.distortion_model)
+        if key == self.info_key:
+            return
+        if msg.width == 0 or abs(msg.k[0]) < 1e-9:
+            self.get_logger().error('camera_info가 캘리브레이션되지 않았습니다 (K가 0). 차선을 발행하지 않습니다',
+                                    throttle_duration_sec=5.0)
+            return
+        try:
+            und = Undistorter(msg.k, msg.d, msg.p, msg.width, msg.height, self.process_width,
+                              msg.distortion_model)
+        except ValueError as e:
+            self.get_logger().error(str(e), throttle_duration_sec=5.0)
+            return
+        if (und.width, und.height) != (self.hom.width, self.hom.height):
+            self.get_logger().error(
+                f'camera_info {msg.width}x{msg.height} 를 처리 폭으로 줄인 {und.width}x{und.height} 가 '
+                f'homography {self.hom.width}x{self.hom.height} 와 다릅니다', throttle_duration_sec=5.0)
+            return
+        self.und, self.info_key = und, key
+        self.get_logger().info(f'camera_info 적용: {msg.width}x{msg.height}, 모델 {msg.distortion_model}')
+        self.log_roi_reach()
+
     def log_roi_reach(self):
         h = self.hom
         top = int(h.height * self.roi_top_ratio)
-        g, ok = pixels_to_ground(h, [[h.width / 2.0, top]])
+        uv = np.array([[h.width / 2.0, top]])
+        if self.und is not None:
+            uv = self.und.raw_to_rect(uv)
+        g, ok = pixels_to_ground(h, uv)
         if ok[0] and 0.0 < g[0, 0] < 50.0:
             self.get_logger().info(f'ROI 위쪽 경계 = 정면 {g[0, 0]:.2f} m (x_max {self.det.p.x_max} m까지 보려면 roi_top_ratio 조정)')
         else:
@@ -149,12 +186,20 @@ class LanePerception(Node):
                     'bev_calibrator를 같은 process_width로 다시 실행하세요', throttle_duration_sec=5.0)
             self.publish_all(header)
             return
+        if self.hom.rectified and self.und is None:
+            self.get_logger().warn('camera_info를 기다리는 중 (왜곡 보정용). 차선을 발행하지 않습니다',
+                                   throttle_duration_sec=5.0)
+            self.publish_all(header)
+            return
 
         roi_top = min(max(int(ph * self.roi_top_ratio), 0), ph - 1)
         mask = self.backend(img[roi_top:])
         s = self.stride
         rows, cols = np.nonzero(mask[::s, ::s])
-        uv = np.stack([cols * s, rows * s + roi_top], axis=1).astype(float)
+        if self.und is not None:
+            uv = self.und.lut[rows * s + roi_top, cols * s]       # 원본 → 왜곡 보정 픽셀 (미리 계산한 표)
+        else:
+            uv = np.stack([cols * s, rows * s + roi_top], axis=1).astype(float)
         ground, ok = pixels_to_ground(self.hom, uv)
         ground = ground[ok]
 
@@ -189,6 +234,8 @@ class LanePerception(Node):
                 continue
             uv, ok = ground_to_pixels(self.hom, pts)
             uv = uv[ok]
+            if self.und is not None and len(uv):
+                uv = self.und.rect_to_raw(uv)                    # 보정 픽셀 → 원본 영상 위에 그리기
             if len(uv) >= 2 and np.all(np.isfinite(uv)):
                 cv2.polylines(vis, [np.round(uv).astype(np.int32).reshape(-1, 1, 2)], False, color, 2)
         text = (f"L:{'O' if res.left is not None else 'X'} R:{'O' if res.right is not None else 'X'} "

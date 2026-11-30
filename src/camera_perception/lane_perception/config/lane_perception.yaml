@@ -4,6 +4,7 @@
 lane_perception:
   ros__parameters:
     image_topic: /camera/image_raw
+    camera_info_topic: /camera/camera_info   # bev_homography.yaml이 rectified: true면 이 K, D로 왜곡 보정
     mask_backend: hsv          # hsv / yolo (yolo는 구현명세서 6.2, P7 단계)
     process_width: 640         # 처리 해상도 가로 [px] (비율 유지). bev_homography.yaml과 같아야 함
     roi_top_ratio: 0.45        # 화면 위에서 이 비율 아래부터 사용. 시작 로그의 'ROI 위쪽 = 정면 X m'가 3 m 정도가 되게

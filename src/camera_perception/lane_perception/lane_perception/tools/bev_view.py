@@ -16,9 +16,9 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile
-from sensor_msgs.msg import CompressedImage, Image
+from sensor_msgs.msg import CameraInfo, CompressedImage, Image
 
-from lane_perception.geometry import load_homography
+from lane_perception.geometry import Undistorter, load_homography
 from lane_perception.node import resolve_share_path
 
 
@@ -27,6 +27,7 @@ class BevView(Node):
         super().__init__('bev_view')
         dp = self.declare_parameter
         topic = dp('image_topic', '/camera/image_raw').value
+        info_topic = dp('camera_info_topic', '/camera/camera_info').value
         self.process_width = int(dp('process_width', 640).value)
         hfile = resolve_share_path(str(dp('homography_file', 'config/bev_homography.yaml').value))
         self.x_min = float(dp('x_min', 0.0).value)
@@ -58,9 +59,18 @@ class BevView(Node):
         # RViz(Humble) Image 디스플레이용 원본. 구독자가 있을 때만 발행.
         self.pub_raw = self.create_publisher(Image, '/lane/bev_image', QoSProfile(depth=1))
         self.create_subscription(Image, topic, self.on_image, QoSProfile(depth=1))
+        self.und = None
+        if self.hom.rectified:          # H가 왜곡 보정 픽셀 기준이면 영상도 먼저 보정한다
+            self.create_subscription(CameraInfo, info_topic, self.on_info, QoSProfile(depth=1))
         self.get_logger().info(
             f'bev_view: {topic} -> /lane/bev_image/compressed, x {self.x_min}~{self.x_max} m, '
             f'|y| <= {self.y_max} m, {self.res * 100:.1f} cm/px ({self.W}x{self.H})')
+
+    def on_info(self, msg):
+        if self.und is None and msg.width > 0 and abs(msg.k[0]) > 1e-9:
+            self.und = Undistorter(msg.k, msg.d, msg.p, msg.width, msg.height, self.process_width,
+                                   msg.distortion_model)
+            self.get_logger().info('camera_info 받음: 왜곡 보정 후 BEV로 펼칩니다')
 
     def to_px(self, x, y):
         return int(round((self.y_max - y) / self.res)), int(round((self.x_max - x) / self.res))
@@ -91,6 +101,11 @@ class BevView(Node):
             img = cv2.cvtColor(img, cv2.COLOR_RGB2BGR)
         ph = int(round(msg.height * self.process_width / float(msg.width)))
         img = cv2.resize(img, (self.process_width, ph), interpolation=cv2.INTER_AREA)
+        if self.hom.rectified:
+            if self.und is None:
+                self.get_logger().warn('camera_info를 기다리는 중 (왜곡 보정용)', throttle_duration_sec=5.0)
+                return
+            img = self.und.rectify_image(img)
         bev = cv2.warpPerspective(img, self.M, (self.W, self.H),
                                   flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP, borderValue=(40, 40, 40))
         bev[self.behind] = (40, 40, 40)
