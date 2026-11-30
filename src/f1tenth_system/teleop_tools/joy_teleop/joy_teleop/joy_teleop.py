@@ -41,6 +41,7 @@ from rclpy.node import Node
 from rclpy.parameter import PARAMETER_SEPARATOR_STRING
 from rosidl_runtime_py import set_message_fields
 import sensor_msgs.msg
+import std_msgs.msg
 
 
 class JoyTeleopException(Exception):
@@ -419,6 +420,9 @@ class JoyTeleop(Node):
                     raise JoyTeleopException(
                         "Mode control requires a topic command named '{}'".format(name))
             self.get_logger().info('Joy teleop mode: NEUTRAL')
+            # team_seven: 현재 모드를 joy 메시지마다(joy autorepeat_rate로 입력이 없어도 주기적으로) 발행한다.
+            # mode_manager가 'autonomous'가 끊김 없이 올 때만 자율주행을 허용한다(조이스틱 없음·끊김 = 정지).
+            self.mode_pub = self.create_publisher(std_msgs.msg.String, 'joy_teleop/mode', 10)
 
         # Don't subscribe until everything has been initialized.
         qos = rclpy.qos.QoSProfile(history=rclpy.qos.QoSHistoryPolicy.KEEP_LAST,
@@ -478,6 +482,7 @@ class JoyTeleop(Node):
             return
 
         self.update_mode(msg)
+        self.mode_pub.publish(std_msgs.msg.String(data=self.current_mode))
 
         # A latched stop is the only command allowed to override the LB manual control.
         if self.current_mode == 'stop':

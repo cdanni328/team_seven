@@ -40,9 +40,11 @@ def generate_launch_description():
         "'", os.path.join(rviz_dir, 'race.rviz'), "' if '", LaunchConfiguration('use_slam'),
         "'.lower() == 'true' else '", os.path.join(rviz_dir, 'lane_check.rviz'), "'"])
 
-    def node(pkg, exe, name, condition=None):
+    def node(pkg, exe, name, condition=None, extra=None):
         return Node(package=pkg, executable=exe, name=name, output='screen',
-                    parameters=[cfg(pkg), sim, profile], condition=condition)
+                    parameters=[cfg(pkg), sim, profile] + ([extra] if extra else []), condition=condition)
+
+    joy_guard = {'require_joystick': ParameterValue(LaunchConfiguration('require_joystick'), value_type=bool)}
 
     return LaunchDescription([
         DeclareLaunchArgument('profile', default_value='safe',
@@ -51,6 +53,8 @@ def generate_launch_description():
                               description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_sim_time', default_value='false',
                               description='bag 재생(--clock)이면 true'),
+        DeclareLaunchArgument('require_joystick', default_value='true',
+                              description='true면 조이스틱 AUTONOMOUS일 때만 주행 (실차). 시뮬레이션만 false'),
         DeclareLaunchArgument('use_rviz', default_value='true',
                               description='RViz로 카메라 차선(분홍)과 HSV 디버그 영상 표시'),
         DeclareLaunchArgument('rviz_config', default_value=default_rviz,
@@ -61,7 +65,7 @@ def generate_launch_description():
         node('lane_scan_fusion', 'lane_scan_fusion_node', 'lane_scan_fusion'),
         # 융합 스캔으로 통과 방향을 정하고, 원본 스캔으로 장애물 속도 상한을 계산한다.
         node('duct_follower', 'duct_follower_node', 'duct_follower'),
-        node('mode_manager', 'mode_manager_node', 'mode_manager'),
+        node('mode_manager', 'mode_manager_node', 'mode_manager', extra=joy_guard),
         # SLAM + 판단
         GroupAction(condition=use_slam, actions=[
             IncludeLaunchDescription(

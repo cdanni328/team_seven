@@ -64,6 +64,15 @@ def side_walls(ranges, angle_min, angle_inc, p):
     return frac(a0, a1), frac(-a1, -a0)
 
 
+def joystick_armed(joy_mode, age, timeout):
+    """조이스틱 안전장치: 조이스틱이 AUTONOMOUS 모드이고 그 모드 신호가 timeout 안에 왔을 때만 자율주행을 허용.
+
+    joy_mode = joy_teleop이 보낸 모드 문자열(없으면 None), age = 마지막 수신 후 경과 시간 [s].
+    NEUTRAL/MANUAL/STOP, 조이스틱 없음·끊김(신호 끊김)이면 False → 속도 0.
+    """
+    return joy_mode == 'autonomous' and age < timeout
+
+
 class ModeLogic:
     def __init__(self, params=None):
         self.p = params or Params()

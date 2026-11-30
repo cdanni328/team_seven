@@ -17,7 +17,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
@@ -46,10 +46,14 @@ def generate_launch_description():
         DeclareLaunchArgument('box_seed', default_value='-1', description='-1 = 고정 배치, 0 이상 = 무작위'),
         DeclareLaunchArgument('odom_scale', default_value='1.0', description='odom 속도 배율 (오차)'),
         DeclareLaunchArgument('gyro_bias', default_value='0.0', description='odom 각속도 바이어스 [rad/s]'),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(bringup_share, 'launch', 'autonomy_launch.py')),
-            launch_arguments={'profile': lc('profile')}.items(),
-            condition=IfCondition(lc('use_autonomy'))),
+        # 시뮬레이터에는 조이스틱이 없으므로 안전장치를 끄고, RViz는 아래 두 개를 쓴다.
+        # scoped: Humble은 include 인자가 바깥으로 새므로 use_rviz:=false가 아래 RViz까지 끄지 않게 감싼다.
+        GroupAction(scoped=True, condition=IfCondition(lc('use_autonomy')), actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(os.path.join(bringup_share, 'launch', 'autonomy_launch.py')),
+                launch_arguments={'profile': lc('profile'), 'require_joystick': 'false',
+                                  'use_rviz': 'false'}.items()),
+        ]),
         Node(package='course_sim', executable='course_sim_node', name='course_sim', output='screen',
              parameters=[{
                  'wait_for_pose': ParameterValue(lc('wait_for_pose'), value_type=bool),

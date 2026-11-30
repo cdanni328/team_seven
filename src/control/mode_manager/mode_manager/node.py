@@ -1,5 +1,9 @@
 """mode_manager: /scan, /lane/ok, /duct/drive, /lane/drive (+ /repeat/drive, /repeat/active) → /drive (하나만), /mode, /source
-/drive를 내보내는 노드는 이것 하나뿐이어야 한다 (ackermann_mux가 /teleop보다 낮은 우선순위로 받음)."""
+/drive를 내보내는 노드는 이것 하나뿐이어야 한다 (ackermann_mux가 /teleop보다 낮은 우선순위로 받음).
+
+조이스틱 안전장치(require_joystick, 기본 켬): joy_teleop의 /joy_teleop/mode가 'autonomous'이고 joy_timeout 안에
+들어올 때만 주행 명령을 내보낸다. 그 외(NEUTRAL/MANUAL/STOP, 조이스틱 없음·끊김)에는 속도 0을 보낸다.
+조이스틱이 없으면 /teleop도 없어 mux가 /drive를 통과시키므로, 이 장치가 없으면 실행하자마자 출발한다."""
 import time
 
 import rclpy
@@ -9,7 +13,7 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, String
 
-from mode_manager.logic import ModeLogic, Params
+from mode_manager.logic import ModeLogic, Params, joystick_armed
 
 
 class ModeManager(Node):
@@ -30,6 +34,11 @@ class ModeManager(Node):
         self.p = Params(**kw)
         self.scan_timeout = float(self.declare_parameter('scan_timeout', 0.25).value)
         self.require_speed_limit = bool(self.declare_parameter('require_speed_limit', False).value)
+        self.require_joystick = bool(self.declare_parameter('require_joystick', True).value)
+        self.joy_timeout = float(self.declare_parameter('joy_timeout', 0.5).value)
+        joy_mode_topic = self.declare_parameter('joy_mode_topic', '/joy_teleop/mode').value
+        self.joy_mode, self.joy_mode_t = None, -1e9
+        self.last_armed = None
 
         self.logic = ModeLogic(self.p)
         self.scan, self.scan_t = None, -1e9
@@ -47,6 +56,8 @@ class ModeManager(Node):
         self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
         if self.require_speed_limit:
             self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
+        if self.require_joystick:
+            self.create_subscription(String, joy_mode_topic, self.on_joy_mode, 10)
         self.pub = self.create_publisher(AckermannDriveStamped, '/drive', 10)
         self.mode_pub = self.create_publisher(String, '/mode', 10)
         self.source_pub = self.create_publisher(String, '/source', 10)
@@ -58,9 +69,17 @@ class ModeManager(Node):
             f'mode_manager 시작: 처음 모드 {self.p.initial_mode}, 반복 주행 {"사용" if self.p.use_repeat else "안 씀"}'
             f'{" (LANE 포함)" if self.p.use_repeat and self.p.repeat_in_lane else ""}, '
             f'카메라 구간 반응형 명령 /{self.p.lane_mode_command}/drive')
+        if self.require_joystick:
+            self.get_logger().info(
+                f'조이스틱 안전장치 켬: {joy_mode_topic} 가 AUTONOMOUS일 때만 주행 (그 외·신호 끊김 {self.joy_timeout} s → 정지)')
+        else:
+            self.get_logger().warn('조이스틱 안전장치 꺼짐 (require_joystick: false). 시뮬레이션 전용으로만 쓰세요')
 
     def on_scan(self, msg):
         self.scan, self.scan_t = (list(msg.ranges), msg.angle_min, msg.angle_increment), time.monotonic()
+
+    def on_joy_mode(self, msg):
+        self.joy_mode, self.joy_mode_t = str(msg.data).lower(), time.monotonic()
 
     def on_speed_limit(self, msg):
         self.speed_limit, self.speed_limit_t = max(0.0, float(msg.data)), time.monotonic()
@@ -89,6 +108,19 @@ class ModeManager(Node):
         limit = None
         if self.require_speed_limit:
             limit = self.speed_limit if scan is not None and now - self.speed_limit_t < self.p.cmd_timeout else 0.0
+        armed = True
+        if self.require_joystick:
+            age = now - self.joy_mode_t
+            armed = joystick_armed(self.joy_mode, age, self.joy_timeout)
+            if not armed:
+                limit = 0.0          # 즉시 정지. 다시 허용되면 0부터 accel로 가속
+            if armed != self.last_armed:
+                why = ('조이스틱 신호 없음' if age >= self.joy_timeout else f'조이스틱 {str(self.joy_mode).upper()}')
+                if armed:
+                    self.get_logger().info('▶ 자율주행 허용 (조이스틱 AUTONOMOUS)')
+                else:
+                    self.get_logger().warn(f'■ 자율주행 정지: {why}')
+                self.last_armed = armed
         v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit)
         out = AckermannDriveStamped()
         out.header.stamp = self.get_clock().now().to_msg()
@@ -97,7 +129,7 @@ class ModeManager(Node):
         out.drive.steering_angle = float(s)
         self.pub.publish(out)
         self.mode_pub.publish(String(data=mode))
-        source = self.logic.source
+        source = self.logic.source if armed else 'joy_hold'
         self.source_pub.publish(String(data=source))
         if source != self.last_source:
             if self.last_source is not None:

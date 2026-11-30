@@ -19,6 +19,11 @@ mode_manager:
     scan_timeout: 0.25
     scan_topic: /scan
     require_speed_limit: true # 원본 LiDAR 유실 또는 장애물로 속도 제한이 0이면 정지
+    # 조이스틱 안전장치: /joy_teleop/mode가 autonomous이고 joy_timeout 안에 올 때만 주행. 그 외·조이스틱 없음 = 정지.
+    # autonomy_launch.py의 require_joystick 인자가 덮어쓴다 (시뮬레이션은 false).
+    require_joystick: true
+    joy_timeout: 0.5          # [s]
+    joy_mode_topic: /joy_teleop/mode
     # 반복 주행 (lap_planner, 구현명세서 8장). 프로파일 repeat.yaml에서 use_repeat을 켠다.
     use_repeat: false         # /repeat/drive 사용 (DUCT 모드에서만, repeat_in_lane이면 LANE에서도)
     repeat_in_lane: false     # repeat 프로파일에서 켜 전 구간 반복 경로 추종

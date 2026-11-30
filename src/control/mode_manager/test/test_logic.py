@@ -129,3 +129,26 @@ def test_raw_scan_speed_limit_applies_to_repeat_and_stops_immediately():
 def test_unknown_param_rejected():
     with pytest.raises(ValueError):
         Params(use_repeatt=True)
+
+
+def test_joystick_armed_only_in_fresh_autonomous():
+    from mode_manager.logic import joystick_armed
+    assert joystick_armed('autonomous', 0.1, 0.5)
+    assert not joystick_armed('autonomous', 0.6, 0.5)      # 조이스틱 신호 끊김
+    for m in ('neutral', 'manual', 'stop', None):           # 처음(None)·중립·수동·긴급정지
+        assert not joystick_armed(m, 0.0, 0.5)
+
+
+def test_zero_limit_stops_immediately_and_ramps_after():
+    """안전장치가 limit 0을 넣으면 즉시 정지, 풀리면 0부터 accel로 가속 (갑자기 튀지 않음)."""
+    lg = ModeLogic(Params(accel=3.0, rate_hz=40.0, startup_wait=0.0))
+    cmd = (1.0, 0.0)
+    t = 0.0
+    for _ in range(40):
+        t += 0.025
+        v, *_ = lg.step(t, None, cmd, cmd, None, 2.0)
+    assert v > 0.9
+    v, *_ = lg.step(t + 0.025, None, cmd, cmd, None, 0.0)
+    assert v == 0.0 and lg.source == 'stop'
+    v, *_ = lg.step(t + 0.05, None, cmd, cmd, None, 2.0)
+    assert 0.0 < v <= 3.0 * 0.025 + 1e-9
