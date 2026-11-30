@@ -74,11 +74,11 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Best Effort
-      Style: Points
-      Size (Pixels): 3
-      Size (m): 0.02
+      Style: Flat Squares
+      Size (Pixels): 5
+      Size (m): 0.05
       Color Transformer: FlatColor
-      Color: 173; 255; 90
+      Color: 0; 255; 0
       Decay Time: 0
       Value: true
     - Class: rviz_default_plugins/LaserScan

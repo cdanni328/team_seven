@@ -207,7 +207,9 @@ int main(int argc, char *argv[]) {
 
   auto start_service = node->create_service<std_srvs::srv::Empty>("start_scan",start_scan_service);
 
-  rclcpp::WallRate loop_rate(20);
+  // team_seven: doProcessSimple()이 다음 한 바퀴가 끝날 때까지 기다리므로 추가로 쉬지 않는다.
+  // 예전 loop_rate(20).sleep()은 쉬는 사이 끝난 스캔을 놓쳐 20 Hz 라이다가 약 10 Hz로 발행됐다.
+  bool warned_device_stamp = false;
 
   while (ret && rclcpp::ok()) {
 
@@ -218,8 +220,22 @@ int main(int argc, char *argv[]) {
       auto scan_msg = std::make_shared<sensor_msgs::msg::LaserScan>();
       auto pc_msg = std::make_shared<sensor_msgs::msg::PointCloud>();
 
-      scan_msg->header.stamp.sec = RCL_NS_TO_S(scan.stamp);
-      scan_msg->header.stamp.nanosec =  scan.stamp - RCL_S_TO_NS(scan_msg->header.stamp.sec);
+      // team_seven: TEA(TiaLidarDriver)는 패킷의 장치 시각(전원을 켠 뒤 경과 시간)을 stamp로 준다.
+      // 시스템 시각과 1초 넘게 다르면 TF·SLAM이 스캔 시각을 찾지 못하므로 '지금 - 스캔 1회 시간'(첫 빔 시각)으로 바꾼다.
+      uint64_t stamp_ns = scan.stamp;
+      const int64_t now_ns = node->now().nanoseconds();
+      const int64_t diff_ns = now_ns - static_cast<int64_t>(stamp_ns);
+      if (stamp_ns == 0 || diff_ns > 1000000000LL || diff_ns < -1000000000LL) {
+        if (!warned_device_stamp) {
+          RCLCPP_WARN(node->get_logger(),
+            "[YDLIDAR] scan stamp is device time (%.3f s), not system time. Using now - scan_time.",
+            stamp_ns * 1e-9);
+          warned_device_stamp = true;
+        }
+        stamp_ns = static_cast<uint64_t>(now_ns - static_cast<int64_t>(scan.config.scan_time * 1e9));
+      }
+      scan_msg->header.stamp.sec = RCL_NS_TO_S(stamp_ns);
+      scan_msg->header.stamp.nanosec =  stamp_ns - RCL_S_TO_NS(scan_msg->header.stamp.sec);
       scan_msg->header.frame_id = frame_id;
       pc_msg->header = scan_msg->header;
       scan_msg->angle_min = scan.config.min_angle;
@@ -272,7 +288,6 @@ int main(int argc, char *argv[]) {
       break;
     }
     rclcpp::spin_some(node);
-    loop_rate.sleep();
   }
 
 
