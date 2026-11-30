@@ -11,7 +11,7 @@
     frame_id: camera_optical_frame
     # 캘리브레이션 후 "file:///home/hyu/team_seven/src/f1tenth_system/course_bringup/config/camera_info.yaml" 등으로 지정.
     # 비워 두면 uncalibrated camera_info 가 발행된다.
-    camerainfo_url: ''
+    camerainfo_url: 'file:///home/hyu/team_seven/src/f1tenth_system/course_bringup/config/camera_info.yaml'
     compute_brightness: false
     adjust_timestamp: true
     dump_node_map: false
@@ -22,6 +22,11 @@
     pixel_format: 'BGR8'
     image_width: 1280
     image_height: 720
+    # crop 위치. 지정하지 않으면 카메라 기본값(0, 0) = 센서 왼쪽 위 구석이라 영상이 왼쪽·위로 치우친다.
+    # 중앙 crop: ((1920-1280)/2, (1200-720)/2). 4의 배수여야 한다. 바닥을 더 보려면 offset_y 를 키운다(최대 480).
+    # 이 값을 바꾸면 bev_homography.yaml 을 다시 만들고, 내부 파라미터 cx, cy 도 offset 만큼 빼서 다시 계산해야 한다.
+    offset_x: 320
+    offset_y: 240
     frame_rate_auto: 'Off'
     frame_rate_enable: true
     frame_rate: 30.0

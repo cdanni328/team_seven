@@ -172,6 +172,17 @@ Visualization Manager:
       Alpha: 1
       Pose Style: None
       Value: true
+    - Class: rviz_default_plugins/Image
+      Name: Lane HSV debug (camera)
+      Enabled: true
+      Topic:
+        Value: /lane/debug_image
+        Depth: 1
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+      Normalize Range: true
+      Value: true
     - Class: rviz_default_plugins/Marker
       Name: Wall follower target
       Enabled: true

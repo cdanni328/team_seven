@@ -5,6 +5,11 @@ race_launch.py가 bringup_launch.py(센서·VESC·조이스틱·mux)와 함께 �
 
   ros2 launch course_bringup autonomy_launch.py profile:=safe
   ros2 launch course_bringup autonomy_launch.py profile:=repeat use_sim_time:=true   # bag 재생 (--clock)
+  ros2 launch course_bringup autonomy_launch.py use_slam:=false   # 차선 검출만 확인 (lane_check.rviz)
+
+RViz(use_rviz, 기본 true)는 카메라 차선(/lane/left_path, /lane/right_path, /lane/center_path)을 분홍색으로,
+HSV 마스크 디버그 영상(/lane/debug_image)을 함께 보여 준다. use_slam:=true면 race.rviz(Fixed Frame map),
+false면 lane_check.rviz(Fixed Frame base_link: 오도메트리·SLAM 없이 차체 기준으로 표시)를 쓴다.
 
 프로파일(config/profiles/<profile>.yaml)은 노드 이름별 파라미터 덮어쓰기 파일이다.
 각 노드의 parameters 목록 마지막에 넣으므로 패키지 기본 yaml보다 우선한다.
@@ -16,7 +21,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -30,6 +35,10 @@ def generate_launch_description():
     profile = PathJoinSubstitution([share, 'config', 'profiles', [LaunchConfiguration('profile'), '.yaml']])
     sim = {'use_sim_time': ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)}
     use_slam = IfCondition(LaunchConfiguration('use_slam'))
+    rviz_dir = os.path.join(share, 'rviz')
+    default_rviz = PythonExpression([
+        "'", os.path.join(rviz_dir, 'race.rviz'), "' if '", LaunchConfiguration('use_slam'),
+        "'.lower() == 'true' else '", os.path.join(rviz_dir, 'lane_check.rviz'), "'"])
 
     def node(pkg, exe, name, condition=None):
         return Node(package=pkg, executable=exe, name=name, output='screen',
@@ -42,6 +51,10 @@ def generate_launch_description():
                               description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_sim_time', default_value='false',
                               description='bag 재생(--clock)이면 true'),
+        DeclareLaunchArgument('use_rviz', default_value='true',
+                              description='RViz로 카메라 차선(분홍)과 HSV 디버그 영상 표시'),
+        DeclareLaunchArgument('rviz_config', default_value=default_rviz,
+                              description='기본: use_slam true면 race.rviz, false면 lane_check.rviz'),
         # 인지
         node('lane_perception', 'lane_perception_node', 'lane_perception'),
         # 차선 가상 벽을 전 구간의 반응형 주행과 SLAM에 쓴다.
@@ -56,4 +69,7 @@ def generate_launch_description():
                 launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time')}.items()),
             node('lap_planner', 'lap_planner_node', 'lap_planner'),
         ]),
+        Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
+             arguments=['-d', LaunchConfiguration('rviz_config')], parameters=[sim],
+             condition=IfCondition(LaunchConfiguration('use_rviz'))),
     ])

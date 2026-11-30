@@ -24,5 +24,6 @@ setup(
         'lane_perception_node = lane_perception.node:main',
         'hsv_tuner = lane_perception.tools.hsv_tuner:main',
         'bev_calibrator = lane_perception.tools.bev_calibrator:main',
+        'bev_view = lane_perception.tools.bev_view:main',
     ]},
 )

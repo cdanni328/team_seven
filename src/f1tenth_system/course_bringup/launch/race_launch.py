@@ -13,10 +13,8 @@ import os
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
-from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
-from launch_ros.actions import Node
 
 
 def generate_launch_description():
@@ -35,8 +33,6 @@ def generate_launch_description():
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(os.path.join(launch_dir, 'autonomy_launch.py')),
             launch_arguments={'profile': LaunchConfiguration('profile'),
-                              'use_slam': LaunchConfiguration('use_slam')}.items()),
-        Node(package='rviz2', executable='rviz2', name='rviz2',
-             arguments=['-d', os.path.join(share, 'rviz', 'race.rviz')],
-             condition=IfCondition(LaunchConfiguration('use_rviz'))),
+                              'use_slam': LaunchConfiguration('use_slam'),
+                              'use_rviz': LaunchConfiguration('use_rviz')}.items()),
     ])

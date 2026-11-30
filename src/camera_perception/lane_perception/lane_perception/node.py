@@ -98,6 +98,8 @@ class LanePerception(Node):
         self.pub_left = self.create_publisher(Path, '/lane/left_path', 10)
         self.pub_right = self.create_publisher(Path, '/lane/right_path', 10)
         self.pub_debug = self.create_publisher(CompressedImage, '/lane/debug_image/compressed', QoSProfile(depth=1))
+        # RViz(Humble) Image 디스플레이는 CompressedImage를 못 받으므로 원본도 낸다. 구독자가 있을 때만 발행.
+        self.pub_debug_raw = self.create_publisher(Image, '/lane/debug_image', QoSProfile(depth=1))
         # 영상은 reliable로 받는다: 1280x720 BGR8은 한 장 2.7 MB라 UDP 조각으로 나뉘는데, best effort면
         # 조각 하나만 잃어도 한 장 전체가 버려진다(실측: best effort 23 Hz / reliable 30 Hz).
         # spinnaker 드라이버는 image_transport 기본 QoS(reliable)로 발행하므로 연결된다.
@@ -201,6 +203,10 @@ class LanePerception(Node):
         out.format = 'jpeg'
         out.data = buf.tobytes()
         self.pub_debug.publish(out)
+        if self.pub_debug_raw.get_subscription_count() > 0:
+            raw = self.bridge.cv2_to_imgmsg(vis, encoding='bgr8')
+            raw.header = src_header
+            self.pub_debug_raw.publish(raw)
 
 
 def main():
