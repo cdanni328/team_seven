@@ -19,6 +19,7 @@ from lap_planner.recorder import LapRecorder  # noqa: E402
 from lap_planner.reference import (close_loop, lap_from_graph, normals_closed, resample_closed,  # noqa: E402
                                    smooth_closed)
 from lap_planner.speed import curvature_closed, speed_profile  # noqa: E402
+from lap_planner.steering_lookup import SteeringLookup  # noqa: E402
 from lap_planner.tracker import PathTracker, TrackerParams, lane_check  # noqa: E402
 
 MARGIN = 0.25
@@ -213,7 +214,7 @@ def test_optimizer_fixed_points_stay():
 # ------------------------------------------------------------------ build (합성 트랙 전체)
 def test_build_synthetic_track_clearance(grid, driven):
     rec, _ = recorded_lap(driven)
-    bp = BuildParams(car_half_width=0.15, safety_margin=0.10)
+    bp = BuildParams(car_half_width=0.15, safety_margin=0.10, v_cap=5.0)
     res = build_repeat_path(rec.lap_xy(1), rec.p0, grid, bp)
     info = res.info
     assert not info['used_reference']
@@ -224,8 +225,19 @@ def test_build_synthetic_track_clearance(grid, driven):
     assert np.min(d_wall) >= MARGIN - 0.02, np.min(d_wall)
     gaps = np.hypot(*np.diff(np.vstack([res.path, res.path[:1]]), axis=0).T)
     assert gaps.max() < 0.15                              # 닫혀 있고 끊김 없음
+    assert info['smoothing_sigma'] > 0.0
+    assert info['max_curvature'] <= math.tan(bp.max_steer) / bp.wheelbase
     assert info['t_total'] < 2.0, info['t_total']
     assert len(res.speeds) == len(res.path)
+    squared_speed_delta = np.roll(res.speeds ** 2, -1) - res.speeds ** 2
+    assert np.all(squared_speed_delta <= 2.0 * bp.a_acc * gaps + 1e-6)
+    assert np.all(-squared_speed_delta <= 2.0 * bp.a_dec * gaps + 1e-6)
+
+
+def test_build_rejects_path_beyond_steering_limit(grid, driven):
+    rec, _ = recorded_lap(driven)
+    with pytest.raises(BuildError, match='조향 한계'):
+        build_repeat_path(rec.lap_xy(1), rec.p0, grid, BuildParams(max_steer=0.05))
 
 
 def test_build_fails_cleanly_on_empty_map(driven):
@@ -263,6 +275,26 @@ def test_curvature_sign():
     assert np.all(curvature_closed(ccw) > 0) and np.all(curvature_closed(ccw[::-1]) < 0)
 
 
+# ------------------------------------------------------------------ MAP 조향
+def test_steering_lookup_interpolates_miru_csv_and_saturates(tmp_path):
+    csv = tmp_path / 'steering.csv'
+    csv.write_text('0,1,3\n0,0,0\n0.1,1,3\n0.1,1,3\n0.2,2,6\n0.3,3,nan\n')
+    lookup = SteeringLookup.from_csv(csv)
+    assert lookup.angle(3.0, 2.0) == pytest.approx(0.15)
+    assert lookup.angle(-3.0, 2.0) == pytest.approx(-0.15)
+    assert lookup.angle(8.0, 2.0) == pytest.approx(0.20)
+    assert lookup.angle(8.0, 1.0) == pytest.approx(0.30)
+    assert lookup.angle(1.0, 0.2) is None
+    assert lookup.angle(1.0, 3.1) is None
+
+
+def test_kinematic_steering_lookup_agrees_with_bicycle_model():
+    lookup = SteeringLookup.kinematic(0.33, 0.4, 7.0)
+    speed, curvature = 3.24, 0.6
+    assert lookup.angle(speed ** 2 * curvature, speed) == pytest.approx(
+        math.atan(0.33 * curvature), abs=1e-4)
+
+
 # ------------------------------------------------------------------ tracker
 def straight_tracker(**kw):
     xs = np.arange(-20.0, 20.0, 0.1)                    # 긴 직선 (원형 경로의 일부처럼 사용)
@@ -289,6 +321,20 @@ def test_tracker_lateral_error_deactivates_and_steers_back():
     _, s, act, reason, changed = tr.step(0.0, 0.0, 0.4, 0.0, 1.0, 0.0, 0.0, None)
     assert not act and changed and '횡오차' in reason
     assert s < 0.0                                       # 왼쪽으로 벗어났으면 오른쪽으로 조향
+
+
+def test_tracker_requests_lookup_at_measured_speed_and_required_lateral_accel():
+    class Lookup:
+        def angle(self, lateral_accel, speed):
+            assert lateral_accel < 0.0
+            assert speed == 2.0
+            return -0.18
+
+    tr = straight_tracker(predict_t=0.0)
+    tr.steering_lookup = Lookup()
+    desired_speed, steer, *_ = tr.step(0.0, 0.0, 0.1, 0.0, 2.0, 0.0, 0.0)
+    assert desired_speed == 1.0
+    assert steer == -0.18
 
 
 def test_camera_boundary_blocks_repeat_until_clear_for_one_second():

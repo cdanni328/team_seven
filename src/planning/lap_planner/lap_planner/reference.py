@@ -5,6 +5,8 @@ seam_len 구간에 선형으로 나눠 빼기) → 일정 간격 재샘플 → �
 닫힌 경로는 마지막 점 다음이 첫 점이고, 배열에 첫 점을 반복해 넣지 않는다.
 """
 import numpy as np
+from scipy.interpolate import CubicSpline
+from scipy.ndimage import gaussian_filter1d
 
 
 def cumulative_length(pts):
@@ -82,6 +84,26 @@ def smooth_closed(pts, window_m, ds):
     for k in range(-half, half + 1):
         acc += np.roll(pts, k, axis=0)
     return acc / (2 * half + 1)
+
+
+def smooth_periodic_path(pts, ds, sigma, check_ds):
+    """경로를 주기 스플라인으로 평활화하고, 조밀한 경로와 해당 곡률을 반환한다."""
+    smoothed = gaussian_filter1d(pts, sigma / ds, axis=0, mode='wrap')
+    closed = np.vstack([smoothed, smoothed[:1]])
+    s = cumulative_length(closed)
+    keep = np.r_[True, np.diff(s) > 1e-9]
+    s, closed = s[keep], closed[keep]
+    if len(s) < 4 or not np.array_equal(closed[0], closed[-1]):
+        raise ValueError('주기 스플라인을 만들 수 없는 경로입니다')
+    curve = CubicSpline(s, closed, bc_type='periodic')
+    samples = np.linspace(0.0, s[-1], max(8, int(np.ceil(s[-1] / check_ds))), endpoint=False)
+    dx, dy = curve(samples, 1).T
+    ddx, ddy = curve(samples, 2).T
+    tangent_norm = np.hypot(dx, dy)
+    if np.any(tangent_norm < 1e-6):
+        raise ValueError('주기 스플라인에 퇴화한 접선이 있습니다')
+    kappa = (dx * ddy - dy * ddx) / tangent_norm ** 3
+    return curve(samples), kappa
 
 
 def tangents_closed(pts):

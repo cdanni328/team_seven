@@ -1,6 +1,6 @@
 """1바퀴 끝 경로 생성 파이프라인 (ROS 의존성 없음). 구현명세서 7.2 '경로 생성' 2~6단계.
 
-기록 경로 → 닫힌 기준선 → 지도 통로 → SLSQP 최적화 → 여유 거리 검증 → 속도 프로파일.
+기록 경로 → 닫힌 기준선 → 지도 통로 → SLSQP 최적화 → 평활화·검증 → 속도 프로파일.
 실패하면 BuildError (호출 측은 FAILED 상태로 반응형 주행을 계속).
 """
 import time
@@ -9,8 +9,10 @@ import numpy as np
 
 from lap_planner.corridor import GridMap, corridor_bounds, fix_reference, verify_clearance
 from lap_planner.optimizer import curvature_cost, optimize_offsets
-from lap_planner.reference import close_loop, normals_closed, resample_closed, smooth_closed
-from lap_planner.speed import speed_profile
+from lap_planner.reference import (
+    close_loop, normals_closed, resample_closed, smooth_closed, smooth_periodic_path,
+)
+from lap_planner.speed import curvature_closed, speed_profile
 
 
 class BuildError(Exception):
@@ -33,6 +35,8 @@ class BuildParams:
         self.opt_timeout = 3.0
         self.verify_tol = 0.02
         self.path_ds = 0.1             # 추종용 최종 경로 간격 [m]
+        self.wheelbase = 0.33
+        self.max_steer = 0.4
         self.v_cap = 1.5
         self.a_lat = 3.0
         self.a_acc = 2.0
@@ -55,6 +59,40 @@ class BuildResult:
         self.kappa = kappa
         self.info = info
         self.grid = grid            # 경로를 만든 지도 (추종 중 '이미 아는 벽' 판정용)
+
+
+def _select_path(path_opt, grid, ref, ref_clear, bp):
+    sampled, ds = resample_closed(path_opt, bp.path_ds)
+    check_ds = min(grid.res / 2.0, bp.path_ds / 4.0)
+    curvature_limit = np.tan(bp.max_steer) / bp.wheelbase
+    for sigma in (0.20, 0.10, 0.0):
+        if sigma > 0:
+            try:
+                candidate, dense_kappa = smooth_periodic_path(sampled, ds, sigma, check_ds)
+            except ValueError:
+                continue
+            if np.max(np.abs(dense_kappa)) > curvature_limit:
+                continue
+            path, _ = resample_closed(candidate, bp.path_ds)
+        else:
+            candidate, path = path_opt, sampled
+        peak = float(np.max(np.abs(curvature_closed(path))))
+        if peak > curvature_limit:
+            continue
+
+        # 스플라인과 추종기가 사용하는 절선 모두 같은 여유 거리 기준을 적용한다.
+        checks = [
+            verify_clearance(points, grid, ref, ref_clear, bp.margin, bp.verify_tol, ds=check_ds)
+            for points in (candidate, path)
+        ]
+        if all(ok for ok, _, _ in checks):
+            return path, {
+                'smoothing_sigma': sigma,
+                'min_clearance': min(clearance for _, clearance, _ in checks),
+                'min_slack': min(slack for _, _, slack in checks),
+                'max_curvature': peak,
+            }
+    raise BuildError('조향 한계와 여유 거리 조건을 함께 만족하는 경로가 없음')
 
 
 def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams):
@@ -103,14 +141,11 @@ def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams):
     info['curv_opt'] = curvature_cost(path_opt)
 
     t = time.monotonic()
-    ok, min_clear, min_slack = verify_clearance(path_opt, grid, ref, ref_clear, bp.margin, bp.verify_tol)
-    info['min_clearance'] = min_clear
-    info['min_slack'] = min_slack
+    path, validation = _select_path(path_opt, grid, ref, ref_clear, bp)
+    info.update(validation)
     info['t_verify'] = time.monotonic() - t
-    if not ok:
-        raise BuildError(f'여유 거리 검증 실패 (최소 여유 {min_clear:.3f} m, 요구치 대비 {min_slack:+.3f} m)')
 
-    path, pds = resample_closed(path_opt, bp.path_ds)
+    pds = np.linalg.norm(np.roll(path, -1, axis=0) - path, axis=1)
     speeds, kappa = speed_profile(path, pds, bp.v_cap, bp.a_lat, bp.a_acc, bp.a_dec, bp.v_min_repeat)
     info['v_min'] = float(speeds.min())
     info['v_max'] = float(speeds.max())

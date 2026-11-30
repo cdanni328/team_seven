@@ -19,16 +19,17 @@ def curvature_closed(pts):
 
 
 def speed_profile(pts, ds, v_cap, a_lat, a_acc, a_dec, v_min):
-    """닫힌 경로 점 (일정 간격 ds) → (속도 (N,), 곡률 (N,)). 점 i의 속도는 i → i+1로 갈 때의 목표 속도."""
+    """닫힌 경로의 목표 속도와 곡률. ds[i]는 i에서 다음 점까지의 실제 거리다."""
     kappa = curvature_closed(pts)
     v = np.minimum(v_cap, np.sqrt(a_lat / np.maximum(np.abs(kappa), 1e-6)))
     n = len(v)
+    distances = np.broadcast_to(ds, (n,))
     for it in range(10):
         before = v.copy()
         for i in range(n):                             # 앞 방향: 가속 한계
-            v[i] = min(v[i], np.sqrt(v[i - 1] ** 2 + 2.0 * a_acc * ds))
+            v[i] = min(v[i], np.sqrt(v[i - 1] ** 2 + 2.0 * a_acc * distances[i - 1]))
         for i in range(n - 1, -1, -1):                 # 뒤 방향: 감속 한계
-            v[i] = min(v[i], np.sqrt(v[(i + 1) % n] ** 2 + 2.0 * a_dec * ds))
+            v[i] = min(v[i], np.sqrt(v[(i + 1) % n] ** 2 + 2.0 * a_dec * distances[i]))
         if it >= 1 and np.allclose(v, before, atol=1e-9):
             break
     return np.maximum(v, v_min), kappa

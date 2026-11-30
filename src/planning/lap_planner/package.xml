@@ -3,7 +3,7 @@
 <package format="3">
   <name>lap_planner</name>
   <version>0.1.0</version>
-  <description>첫 바퀴 주행 경로 기록과 SLSQP 최소 곡률 최적화, 이후 Pure Pursuit 반복 추종과 반응형 복귀. /repeat/drive, /repeat/active</description>
+  <description>첫 바퀴 주행 경로 기록과 SLSQP 최소 곡률 최적화, 이후 MAP 조향 반복 추종과 반응형 복귀. /repeat/drive, /repeat/active</description>
   <maintainer email="todo@todo.todo">team_seven</maintainer>
   <license>Apache-2.0</license>
   <exec_depend>rclpy</exec_depend>

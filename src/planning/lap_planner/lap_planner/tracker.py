@@ -1,4 +1,4 @@
-"""2·3바퀴 경로 추종 (Pure Pursuit) + 건강 상태 판정 (ROS 의존성 없음). 구현명세서 7.2 '추종'.
+"""2랩 이후 경로 추종 (L1 목표점과 MAP 조향) + 건강 상태 판정. 구현명세서 7.2 '추종'.
 
 active = false가 되는 조건 (하나라도):
   TF가 오래됨, 횡오차 > max_lateral, 방향 차이 > max_heading_deg, 연속 두 주기 pose 점프 > max_jump,
@@ -93,10 +93,11 @@ def lane_check(edges, required, speed, steer, command_speed, command_steer, p):
 
 
 class PathTracker:
-    def __init__(self, path, speeds, params=None, known_clearance=None):
+    def __init__(self, path, speeds, params=None, known_clearance=None, steering_lookup=None):
         """known_clearance: 점들 (M,2) → 지도 장애물까지 거리 (M,) (경로를 만든 지도의 GridMap.clearance). 없으면 거르지 않음."""
         self.p = params or TrackerParams()
         self.known_clearance = known_clearance
+        self.steering_lookup = steering_lookup
         self.P = np.asarray(path, dtype=float)
         self.v = np.asarray(speeds, dtype=float)
         self.N = len(self.P)
@@ -195,7 +196,10 @@ class PathTracker:
         c, s = math.cos(yawp), math.sin(yawp)
         lx, ly = c * dx + s * dy, -s * dx + c * dy
         ld2 = max(lx * lx + ly * ly, 1e-6)
-        steer_cmd = math.atan(2.0 * p.wheelbase * ly / ld2)
+        curvature = 2.0 * ly / ld2
+        steer_cmd = self.steering_lookup.angle(v * v * curvature, v) if self.steering_lookup else None
+        if steer_cmd is None:
+            steer_cmd = math.atan(p.wheelbase * curvature)
         steer_cmd = max(-p.max_steer, min(p.max_steer, steer_cmd))
         speed_cmd = self.speed_ahead(ip)
 

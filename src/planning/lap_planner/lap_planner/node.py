@@ -32,6 +32,7 @@ from lap_planner.corridor import GridMap
 from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
+from lap_planner.steering_lookup import SteeringLookup
 from lap_planner.tracker import PathTracker, TrackerParams
 
 
@@ -72,15 +73,15 @@ class LapPlanner(Node):
         self.map_wait = f('map_wait', 2.5)
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
-        self.fsm = LapFSM(self.enable_repeat, f('start_speed', 0.3))
         self.bp = BuildParams(
             seam_len=f('seam_len', 1.5), opt_ds=f('opt_ds', 0.2),
             car_half_width=f('car_half_width', 0.15), safety_margin=f('safety_margin', 0.10),
+            wheelbase=f('wheelbase', 0.33), max_steer=f('max_steer', 0.4),
             max_corridor=f('max_corridor', 1.5), w_dev=f('w_dev', 0.001), opt_timeout=f('opt_timeout', 3.0),
             v_cap=f('v_cap', 1.5), a_lat=f('a_lat', 3.0), a_acc=f('a_acc', 2.0), a_dec=f('a_dec', 3.0),
             v_min_repeat=f('v_min_repeat', 0.8))
         self.tp = TrackerParams(
-            wheelbase=f('wheelbase', 0.33), max_steer=f('max_steer', 0.4), predict_t=f('predict_t', 0.1),
+            wheelbase=self.bp.wheelbase, max_steer=self.bp.max_steer, predict_t=f('predict_t', 0.1),
             q_l1=f('q_l1', 0.5), m_l1=f('m_l1', 0.3), l1_min=f('l1_min', 0.5), l1_max=f('l1_max', 2.0),
             car_half_width=self.bp.car_half_width, lane_margin=self.bp.margin,
             tf_max_age=f('tf_max_age', 0.2), max_lateral=f('max_lateral', 0.30),
@@ -88,6 +89,18 @@ class LapPlanner(Node):
             reengage_time=f('reengage_time', 1.0), reengage_lateral=f('reengage_lateral', 0.15),
             obstacle_min_points=int(dp('obstacle_min_points', 3).value),
             obstacle_known_tol=f('obstacle_known_tol', 0.10))
+        lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
+        self.steering_lookup = None
+        if self.enable_repeat:
+            try:
+                self.steering_lookup = (SteeringLookup.from_csv(lut_path) if lut_path else
+                                        SteeringLookup.kinematic(self.bp.wheelbase, self.bp.max_steer,
+                                                                 self.bp.v_cap))
+                self.get_logger().info(f'MAP 조향 LUT: {lut_path or "자전거 모델"}')
+            except (OSError, ValueError) as exc:
+                self.enable_repeat = False
+                self.get_logger().error(f'조향 LUT 로드 실패 → 반응형 주행 유지: {exc}')
+        self.fsm = LapFSM(self.enable_repeat, f('start_speed', 0.3))
 
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self)   # Reentrant 그룹 (main의 MultiThreadedExecutor)
@@ -263,9 +276,12 @@ class LapPlanner(Node):
                 f'경로 생성 성공: {i["t_total"]:.2f} s (최적화 {i["t_optimize"]:.2f} s, {i["opt"]["nit"]}회, '
                 f'{"기준선 사용" if i["used_reference"] else "SLSQP"}), 바퀴 길이 {i["lap_length"]:.1f} m, '
                 f'고정 점 {i["n_fixed"]}개, 보정 점 {i["n_moved"]}개, 최소 여유 {i["min_clearance"]:.3f} m, '
+                f'평활화 {i["smoothing_sigma"]:.2f} m, 최대 곡률 {i["max_curvature"]:.2f} 1/m, '
                 f'곡률 비용 {i["curv_ref"]:.4f} → {i["curv_opt"]:.4f}, 속도 {i["v_min"]:.2f}~{i["v_max"]:.2f} m/s')
-            self.tracker = PathTracker(payload.path, payload.speeds, self.tp,
-                                       known_clearance=payload.grid.clearance if payload.grid is not None else None)
+            self.tracker = PathTracker(
+                payload.path, payload.speeds, self.tp,
+                known_clearance=payload.grid.clearance if payload.grid is not None else None,
+                steering_lookup=self.steering_lookup)
             self.pub_path.publish(make_path(payload.path, self.map_frame, self.get_clock().now().to_msg()))
         else:
             self.get_logger().error(f'경로 생성 실패 → 반응형 주행 계속: {payload}')

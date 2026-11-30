@@ -17,7 +17,7 @@ setup(
     zip_safe=True,
     maintainer='team_seven',
     maintainer_email='todo@todo.todo',
-    description='1바퀴 학습 → 2·3바퀴 반복 주행 (경로 기록, SLSQP 최적화, Pure Pursuit)',
+    description='첫 바퀴 학습, SLSQP 경로 최적화, 이후 MAP 조향 반복 주행',
     license='Apache-2.0',
     tests_require=['pytest'],
     entry_points={'console_scripts': ['lap_planner_node = lap_planner.node:main']},
