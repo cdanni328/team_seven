@@ -12,7 +12,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
@@ -27,12 +27,18 @@ def generate_launch_description():
                               description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_rviz', default_value='false',
                               description='true면 race.rviz (모니터 없는 Jetson이면 노트북에서 rviz2 -d 로)'),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(launch_dir, 'bringup_launch.py')),
-            launch_arguments={'use_rviz': 'false'}.items()),
-        IncludeLaunchDescription(
-            PythonLaunchDescriptionSource(os.path.join(launch_dir, 'autonomy_launch.py')),
-            launch_arguments={'profile': LaunchConfiguration('profile'),
-                              'use_slam': LaunchConfiguration('use_slam'),
-                              'use_rviz': LaunchConfiguration('use_rviz')}.items()),
+        # Humble의 IncludeLaunchDescription은 launch_arguments를 바깥에도 그대로 남긴다.
+        # 감싸지 않으면 bringup에 넘긴 use_rviz:=false가 사용자의 use_rviz:=true를 덮어써 RViz가 뜨지 않는다.
+        GroupAction(scoped=True, actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(os.path.join(launch_dir, 'bringup_launch.py')),
+                launch_arguments={'use_rviz': 'false'}.items()),
+        ]),
+        GroupAction(scoped=True, actions=[
+            IncludeLaunchDescription(
+                PythonLaunchDescriptionSource(os.path.join(launch_dir, 'autonomy_launch.py')),
+                launch_arguments={'profile': LaunchConfiguration('profile'),
+                                  'use_slam': LaunchConfiguration('use_slam'),
+                                  'use_rviz': LaunchConfiguration('use_rviz')}.items()),
+        ]),
     ])

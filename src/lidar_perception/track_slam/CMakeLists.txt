@@ -15,7 +15,18 @@ find_package(tf2_geometry_msgs REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(Boost REQUIRED COMPONENTS serialization thread)
 find_package(TBB REQUIRED)
-find_package(Ceres REQUIRED)
+find_package(Ceres QUIET)
+
+# Ceres가 없으면 SLAM 노드만 빼고 패키지(설정 파일)는 설치해, 워크스페이스 전체 colcon build가 멈추지 않게 한다.
+# SLAM을 쓰려면: sudo apt install -y libceres-dev ros-humble-slam-toolbox  (또는 scripts/install_deps.sh) 후 다시 빌드.
+if(NOT Ceres_FOUND)
+  message(WARNING
+    "track_slam: Ceres를 찾지 못해 track_slam_node를 빌드하지 않습니다 (use_slam:=true는 실행 불가). "
+    "sudo apt install -y libceres-dev ros-humble-slam-toolbox 후 다시 빌드하세요.")
+  install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+  ament_package()
+  return()
+endif()
 
 add_library(track_karto SHARED
   vendor/karto_sdk/src/Karto.cpp
