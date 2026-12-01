@@ -57,10 +57,9 @@
     auto_exposure_roi_offset_x: 128
     auto_exposure_roi_offset_y: 288
 
-    # 자동 노출 상한 (blackfly_s_team.yaml에 추가한 항목). 카메라 기본 15000 us / 18 dB로는 어두운 바닥에서
-    # 상한에 붙어 화면이 너무 어두웠다. 노출 20 ms는 1.5 m/s에서 번짐 약 3 cm, 30 fps 한도(33 ms) 안.
-    # 게인을 올리면 어두운 곳에서 노이즈가 늘어난다. 더 밝게: 노출 상한(최대 약 30000) 또는 게인 상한을 올린다.
-    auto_exposure_time_upper_limit: 20000.0
+    # 2026-12-02 수동 기록 두 건에서 모든 프레임의 노출이 약 20 ms로 상한에 닿았다.
+    # 28 ms는 30 fps 프레임 주기(33.3 ms) 안이다. 영상으로 차선 번짐과 실제 FPS를 다시 확인한다.
+    auto_exposure_time_upper_limit: 28000.0
     auto_exposure_gain_upper_limit: 27.0
 
     chunk_mode_active: true

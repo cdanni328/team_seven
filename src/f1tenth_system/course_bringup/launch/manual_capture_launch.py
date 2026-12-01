@@ -36,8 +36,8 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('capture_root', default_value='~/rosbags',
                               description='시간별 카메라 기록 폴더를 만들 상위 폴더'),
-        DeclareLaunchArgument('image_transport', default_value='compressed', choices=['compressed', 'raw'],
-                              description='compressed는 JPEG, raw는 원본 영상 기록'),
+        DeclareLaunchArgument('image_transport', default_value='raw', choices=['raw', 'compressed'],
+                              description='raw는 원본 영상, compressed는 JPEG 토픽 발행 시 사용'),
         DeclareLaunchArgument('camera_config', default_value=str(share / 'config' / 'flir_camera.yaml'),
                               description='카메라 설정 YAML'),
         OpaqueFunction(function=record_camera),
