@@ -2,7 +2,7 @@
 # 1바퀴는 반응형 주행. 2·3바퀴는 전 구간에서 조건이 맞으면 lap_planner 경로 추종.
 duct_follower:
   ros__parameters:
-    max_speed: 5.0
+    max_speed: 3.0             # 반응형 최고속도 [m/s]
 mode_manager:
   ros__parameters:
     use_repeat: true
