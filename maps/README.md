@@ -42,3 +42,16 @@ ros2 run lap_planner build_course --free-start --set v_cap=1.5           # 벽�
 | `track.map.png`, `track.map.fill.png`, `track.png` | 보정 지도, 이은 위치(자홍), 경로 미리보기 |
 
 출발 위치: 매핑을 시작한 곳(위쪽 벽 옆, 경로보다 약 0.2 m 바깥). `sim.*`(시뮬레이터 시험)는 올리지 않는다.
+
+## track_1202 (2026-12-02, safe + use_slam:=true 1바퀴, 24.5 m/바퀴)
+
+`profile:=safe use_slam:=true`로 1바퀴 돈 뒤 track_slam이 확정한 지도를 `scripts/maps/save_live_map.py`로 저장했다
+(센서별 레이어는 지도 셀로 근사). 덕트 벽이 한 줄이고 차선 가운데서 출발해 `--free-start`가 필요 없다.
+
+| 파일 | 내용 |
+| --- | --- |
+| `track_1202.map.raw.zip` | 저장 원본 (기준 경로 98점, LiDAR 1996점, 차선 667점) |
+| `track_1202.map.zip` | 보정본: 지나간 자리 0.15 m (모서리에서 궤적 위로 뻗은 차선 끝 벽 셀 8개 제거) + 안쪽 차선 틈 2곳 잇기 |
+| `track_1202.zip` | `build_course --set v_cap=1.5` 코스 (SLSQP, 1.5 m/s, 최소 여유 0.232 m) |
+
+이 코스로 premapped 첫 실차 시험은 실패했다 (원인 분석 전).
