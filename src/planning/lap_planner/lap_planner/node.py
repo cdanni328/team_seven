@@ -30,6 +30,7 @@ from tf2_ros import Buffer, TransformException, TransformListener
 from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
 from lap_planner.course_archive import map_file_for, save_course
+from lap_planner.map_preview import map_png_for, save_map_png
 from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
@@ -227,6 +228,12 @@ class LapPlanner(Node):
                     if seq != self.save_seq:      # 기다리는 동안 더 새 지도가 들어왔으면 그것만 저장
                         return
                     save_course(map_file, course, meta=meta)
+                    try:      # 미리보기 PNG는 실패해도 지도 저장에 영향 없게
+                        note = f'keyframes {meta["keyframes"]}' + (
+                            f', loop closures {self.loop_closures}' if self.loop_closures is not None else '')
+                        save_map_png(map_png_for(map_file), course, meta['start_xy'], note)
+                    except Exception as e:  # noqa: BLE001
+                        self.get_logger().warn(f'지도 미리보기 PNG 저장 실패: {e}')
                 if self.loop_closures is not None:      # 연속 매핑 자동·요청 저장
                     self.get_logger().info(
                         f'지도 저장: {map_file} (키프레임 {meta["keyframes"]}개, 루프 닫힘 {self.loop_closures}회)')

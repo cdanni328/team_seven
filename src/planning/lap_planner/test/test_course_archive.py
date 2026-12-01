@@ -103,3 +103,15 @@ def test_build_course_rejects_unclosed_lap_and_missing_map(tmp_path):
     assert build_course.main(['build_course', '--map', str(map_file), '--profile', '']) == 1
     assert not (tmp_path / 'half.zip').exists()
     assert build_course.main(['build_course', '--map', str(tmp_path / 'none.map.zip')]) == 1
+
+
+def test_map_preview_png(tmp_path):
+    from lap_planner.map_preview import map_png_for, save_map_png
+    course, p0 = synthetic_course()
+    course.lane_xy = [float(v) for v in np.asarray(syn.driven_path()[0][::20]).ravel()]
+    png = map_png_for(tmp_path / 'track.map.zip')
+    assert png == str(tmp_path / 'track.map.png')
+    assert save_map_png(png, course, p0, 'keyframes 1') == png
+    import cv2
+    img = cv2.imread(png)
+    assert img is not None and img.shape[0] > 100 and img.shape[1] > 100

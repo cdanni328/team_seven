@@ -23,6 +23,7 @@ import yaml
 from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
 from lap_planner.course_archive import load_map, save_course
+from lap_planner.map_preview import save_course_png
 from lap_planner.reference import lap_from_graph
 
 
@@ -74,42 +75,6 @@ def load_params(args):
     return params, sources
 
 
-def save_preview(png, grid_msg, path, speeds, start):
-    try:
-        import cv2
-    except ImportError:
-        return None
-    info = grid_msg.info
-    w, h, res = info.width, info.height, info.resolution
-    ox, oy = info.origin.position.x, info.origin.position.y
-    cells = np.asarray(grid_msg.data, dtype=np.int16).reshape(h, w)
-    img = np.full((h, w, 3), 205, np.uint8)
-    img[cells == 0] = 255
-    img[cells >= 65] = 0
-    img = np.ascontiguousarray(img[::-1])                     # 위가 +y
-
-    def px(xy):
-        xy = np.asarray(xy, dtype=float).reshape(-1, 2)
-        return np.stack([(xy[:, 0] - ox) / res, h - 1 - (xy[:, 1] - oy) / res], axis=1)
-
-    scale = max(1, int(round(800 / max(w, h))))
-    img = cv2.resize(img, (w * scale, h * scale), interpolation=cv2.INTER_NEAREST)
-    p = px(path) * scale
-    v = np.asarray(speeds, dtype=float)
-    vn = (v - v.min()) / max(v.max() - v.min(), 1e-6)
-    for i in range(len(p)):
-        a, b = p[i], p[(i + 1) % len(p)]
-        color = (int(255 * (1 - vn[i])), 0, int(255 * vn[i]))  # 파랑(느림) → 빨강(빠름)
-        cv2.line(img, tuple(np.round(a).astype(int)), tuple(np.round(b).astype(int)), color, 2)
-    if start is not None:
-        s = np.round(px(start)[0] * scale).astype(int)
-        cv2.circle(img, tuple(s), 6, (0, 170, 0), -1)
-    cv2.putText(img, f'v {v.min():.1f}~{v.max():.1f} m/s (blue slow, red fast), green = start',
-                (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 2)
-    cv2.imwrite(png, img)
-    return png
-
-
 def main(argv=None):
     ws = workspace_root()
     ap = argparse.ArgumentParser(description='저장된 지도로 주행 경로·목표 속도를 다시 만든다')
@@ -118,6 +83,9 @@ def main(argv=None):
     ap.add_argument('--profile', default='mapping', help="course_bringup 프로필 이름 ('' 이면 안 씀)")
     ap.add_argument('--params', action='append', default=[], help='추가 파라미터 yaml (여러 번 가능)')
     ap.add_argument('--set', action='append', default=[], metavar='KEY=VALUE', help='파라미터 하나 덮어쓰기')
+    ap.add_argument('--free-start', action='store_true',
+                    help='출발점 앞뒤를 매핑 궤적에 고정하지 않음 (매핑을 벽에 붙어 시작해 여유 거리가 부족할 때). '
+                         'premapped 출발 직후 경로와 차 위치가 조금 어긋날 수 있다')
     ap.add_argument('--allow-reference', action='store_true',
                     help='SLSQP 최적화가 실패해 기준선을 쓴 경로도 저장 (기본은 저장하지 않음)')
     try:
@@ -157,9 +125,12 @@ def main(argv=None):
               f'(한 바퀴 {min_lap} m 이상 돈 뒤 출발점 1.5 m 안으로 돌아와야 함)')
         return 1
     try:
-        res = build_repeat_path(lap, p0, GridMap.from_msg(course.grid), bp, start_xy=graph[0])
+        res = build_repeat_path(lap, p0, GridMap.from_msg(course.grid), bp,
+                                start_xy=None if args.free_start else graph[0])
     except BuildError as e:
         print(f'실패: {e}')
+        if '수동 출발 궤적' in str(e):
+            print('  매핑을 벽에 붙어 시작해 출발 구간 여유가 부족합니다. 다시 매핑하거나 --free-start 로 시도하세요')
         return 1
     i = res.info
     print(f'경로 생성: {i["t_total"]:.1f} s ({"기준선 사용 (최적화 실패)" if i["used_reference"] else "SLSQP"}), '
@@ -171,13 +142,14 @@ def main(argv=None):
         return 1
     new_meta = dict(meta)
     new_meta.update({'start_xy': [float(p0[0]), float(p0[1])], 'built_by': 'build_course',
+                     'free_start': bool(args.free_start),
                      'built_at': datetime.datetime.now().isoformat(timespec='seconds'),
                      'build_params': {k: float(getattr(bp, k)) for k in
                                       ('v_cap', 'a_lat', 'a_acc', 'a_dec', 'car_half_width', 'safety_margin',
                                        'max_steer', 'wheelbase', 'opt_timeout')}})
     save_course(out, course, res, meta=new_meta)
     print(f'코스 저장 완료: {out}')
-    png = save_preview(os.path.splitext(out)[0] + '.png', course.grid, res.path, res.speeds, p0)
+    png = save_course_png(os.path.splitext(out)[0] + '.png', course.grid, res.path, res.speeds, p0)
     if png:
         print(f'미리보기: {png}')
     return 0
