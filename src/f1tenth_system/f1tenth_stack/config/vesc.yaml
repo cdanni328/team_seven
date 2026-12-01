@@ -2,12 +2,18 @@
   # general parameters shared by all vesc-related nodes
   ros__parameters:
     # erpm (electrical rpm) = speed_to_erpm_gain * speed (meters / second) + speed_to_erpm_offset
-    speed_to_erpm_gain: 4204.0 #원래꺼4464.0 #4514.0 #4204.0(uni.)
+    # team_seven 차량 보정 (11/24~11/29 측정, 최종 11/29 줄자): 6.125 m 직진 vs odom 6.116 m, 오차 -0.1%
+    # (기어비 9.5, 굴림 지름 105.4 mm 계산값 3370과도 일치). 이전 값 4204 는 Miru 차량 값
+    speed_to_erpm_gain: 3448.0
     speed_to_erpm_offset: 0.0
 
     # servo value (0 to 1) =  steering_angle_to_servo_gain * steering angle (radians) + steering_angle_to_servo_offset
-    steering_angle_to_servo_gain: 0.630 #원래꺼 0.615 #0.594 #-0.53 #0.630(uni.)
-    steering_angle_to_servo_offset: 0.3953 #원래꺼0.4043 #0.5464 #0.6054 #0.3953(uni.)
+    # team_seven 차량 보정: +-0.2 rad 원 주행(뒷바퀴 축 중심 반지름)으로 맞춤.
+    #   적용 후 0.2 rad 명령 -> 실제 0.204 rad(+2%), 0.3 rad -> 0.287 rad(-4%).
+    #   부호가 음수다(이전 Miru 값 +0.630 은 이 차에서 좌우가 반대). 양의 조향각 = 왼쪽.
+    steering_angle_to_servo_gain: -0.85
+    # VESC Tool 서보 시험 -> 바닥 직진 반복으로 맞춘 가운데 값 (이전 0.3953)
+    steering_angle_to_servo_offset: 0.453
 
     port: /dev/sensors/vesc
     duty_cycle_min: 0.0
@@ -16,12 +22,13 @@
     current_max: 40.0  # team_seven: 실측 전 시작값 (Miru 100.0). 보정 후 필요하면 올림
     brake_min: -20000.0
     brake_max: 200000.0
-    speed_min: -15000.0  # team_seven: 실측 전 시작값 (Miru -100000), gain 4204 기준 약 3.5 m/s
-    speed_max: 15000.0  # team_seven: 실측 전 시작값 (Miru 100000), gain 4204 기준 약 3.5 m/s
+    speed_min: -15000.0  # team_seven: 안전 상한 (Miru -100000). gain 3448 기준 약 4.35 m/s
+    speed_max: 15000.0  # team_seven: 안전 상한 (Miru 100000). gain 3448 기준 약 4.35 m/s. 더 빠르게 달릴 때 올림
     position_min: 0.0
     position_max: 0.0
-    servo_min: 0.235 #0.34 #0.40
-    servo_max: 0.655 #0.773 #0.77 
+    # 서보 기계적 끝 0.07 / 0.87 에서 여유 0.02. 최대 조향각 약 좌 0.41 / 우 0.45 rad
+    servo_min: 0.09
+    servo_max: 0.85
 
 # No longer needed, all parameters are shared
 # ackermann_to_vesc_node:
@@ -37,8 +44,8 @@ vesc_to_odom_node:
     # 두면 노드가 첫 servo 명령이 올 때까지 odom 자체를 발행하지 않고, 둘 다 true 일 때
     # 경고를 띄운다. IMU 를 쓰는 동안은 false 가 맞다.
     use_servo_cmd_to_calc_angular_velocity: false
-    # car wheelbase is about 33cm (mcl_config.yaml's wheelbase must match this value)
-    wheelbase: .328
+    # 휠베이스 줄자 실측 (앞바퀴 축 <-> 뒷바퀴 축)
+    wheelbase: 0.33
     # true로 바꾸면 IMU 기반 각속도/yaw로 전환 (false=조향각 기반 bicycle model)
     # mcl_config.yaml 의 alpha1/alpha2 가 작은 값인 것은 heading 이 IMU 에서 온다는
     # 전제 위에 있다. 여기를 false 로 되돌리면 alpha1 도 0.4 근처로 같이 키워야 한다.
