@@ -71,6 +71,10 @@ def generate_launch_description():
         output='screen',
         parameters=[LaunchConfiguration('lidar_config')],
         condition=IfCondition(LaunchConfiguration('use_lidar')),
+        # 시작 직후 깨진 패킷을 받으면 SDK가 intensity 형식 자동 판별 중 std::out_of_range
+        # ("YdDataStream: read past end of buffer")를 던지고 그대로 죽는 경우가 가끔 있다. 2초 뒤 다시 띄운다.
+        respawn=True,
+        respawn_delay=2.0,
     )
 
     # Blackfly S 의 GenICam 노드 정의 파일 (driver 패키지에 포함)
