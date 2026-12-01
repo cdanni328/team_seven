@@ -77,8 +77,6 @@ def generate_launch_description():
         respawn_delay=2.0,
     )
 
-    # Blackfly S 의 GenICam 노드 정의 파일 (driver 패키지에 포함)
-    spinnaker_share = get_package_share_directory('spinnaker_camera_driver')
     camera = Node(
         package='spinnaker_camera_driver',
         executable='camera_driver_node',
@@ -86,7 +84,8 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('camera_config'),
-            {'parameter_file': os.path.join(spinnaker_share, 'config', 'blackfly_s.yaml')},
+            # 드라이버 원본 blackfly_s.yaml + 자동 노출 상한 항목 (course_bringup/config/blackfly_s_team.yaml)
+            {'parameter_file': os.path.join(share, 'config', 'blackfly_s_team.yaml')},
         ],
         condition=IfCondition(LaunchConfiguration('use_camera')),
     )
