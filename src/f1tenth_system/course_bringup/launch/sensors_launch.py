@@ -84,7 +84,7 @@ def generate_launch_description():
         output='screen',
         parameters=[
             LaunchConfiguration('camera_config'),
-            # 드라이버 원본 blackfly_s.yaml + 자동 노출 상한 항목 (course_bringup/config/blackfly_s_team.yaml)
+            # 드라이버 원본 매핑에 자동 노출 ROI와 상한 항목을 추가한 파일
             {'parameter_file': os.path.join(share, 'config', 'blackfly_s_team.yaml')},
         ],
         condition=IfCondition(LaunchConfiguration('use_camera')),

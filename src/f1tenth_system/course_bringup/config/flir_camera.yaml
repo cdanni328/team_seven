@@ -33,8 +33,8 @@
     buffer_queue_size: 10
     trigger_mode: 'Off'
 
-    # 연결 확인 단계이므로 자동 노출/게인. 차선 인식 단계에서는 트랙 조명에 맞춰 수동 고정한다
-    # (자동이면 조명에 따라 노란색 HSV 값이 바뀜). 값은 대소문자 구분: 'Off'.
+    # 조명이 달라지는 구간에서는 바닥 ROI를 사용해 자동으로 노출과 게인을 조정한다.
+    # 자동 조정에 따라 노란색 HSV 값이 바뀔 수 있다. 값은 대소문자 구분: 'Off'.
     # 이름은 spinnaker_camera_driver humble 의 config/blackfly_s.yaml 기준:
     #   exposure_auto (enum) / exposure_time (float, AcquisitionControl/ExposureTime, 단위 us)
     #   gain_auto (enum)     / gain (float, AnalogControl/Gain, 단위 dB)
@@ -48,6 +48,15 @@
     # 확인: Jetson 의 /opt/ros/humble/share/spinnaker_camera_driver/config/blackfly_s.yaml
     gain_auto: 'Continuous'
     exposure_auto: 'Continuous'
+    # 자동 노출용 측광 영역. 좌표 원점은 1280×720 출력 영상의 왼쪽 위다.
+    # 가로 중앙과 바닥을 포함하는 x=[128, 1152), y=[288, 688)에서 밝기를 측정한다.
+    auto_algorithm_selector: 'Ae'
+    auto_exposure_roi_enable: true
+    auto_exposure_roi_width: 1024
+    auto_exposure_roi_height: 400
+    auto_exposure_roi_offset_x: 128
+    auto_exposure_roi_offset_y: 288
+
     # 자동 노출 상한 (blackfly_s_team.yaml에 추가한 항목). 카메라 기본 15000 us / 18 dB로는 어두운 바닥에서
     # 상한에 붙어 화면이 너무 어두웠다. 노출 20 ms는 1.5 m/s에서 번짐 약 3 cm, 30 fps 한도(33 ms) 안.
     # 게인을 올리면 어두운 곳에서 노이즈가 늘어난다. 더 밝게: 노출 상한(최대 약 30000) 또는 게인 상한을 올린다.

@@ -1,5 +1,5 @@
-# team_seven: spinnaker_camera_driver(humble) config/blackfly_s.yaml 복사본 + 자동 노출 상한 항목 추가 (맨 아래).
-# 원본에는 AutoAlgorithmControl 노드가 없어 자동 노출 상한을 바꿀 수 없다. 드라이버를 업그레이드하면 원본과 비교한다.
+# team_seven: spinnaker_camera_driver(humble) config/blackfly_s.yaml 복사본 + 자동 노출 설정 (맨 아래).
+# 드라이버를 업그레이드하면 원본과 비교한다.
 #
 # config file for blackfly S cameras (USB3 and GigE)
 #
@@ -191,8 +191,27 @@ parameters:
     # valid values: "NewestFirst", "OldestFirst", "NewestOnly", "OldestFirstOverwrite"
     node: BufferHandlingControl/StreamBufferHandlingMode
   #
-  # ------- team_seven: auto exposure limits (AutoAlgorithmControl, 카메라에서 경로 확인함)
+  # ------- team_seven: auto exposure metering and limits
   #
+  # 영상 크롭 설정 뒤에 AE를 선택하고 ROI 활성화 → 크기 → 오프셋 순으로 적용한다.
+  - name: auto_algorithm_selector
+    type: enum
+    node: AutoAlgorithmControl/AutoAlgorithmSelector
+  - name: auto_exposure_roi_enable
+    type: bool
+    node: AutoAlgorithmControl/AasRoiEnable
+  - name: auto_exposure_roi_width
+    type: int
+    node: AutoAlgorithmControl/AasRoiWidth
+  - name: auto_exposure_roi_height
+    type: int
+    node: AutoAlgorithmControl/AasRoiHeight
+  - name: auto_exposure_roi_offset_x
+    type: int
+    node: AutoAlgorithmControl/AasRoiOffsetX
+  - name: auto_exposure_roi_offset_y
+    type: int
+    node: AutoAlgorithmControl/AasRoiOffsetY
   - name: auto_exposure_time_upper_limit   # [us] 자동 노출이 올릴 수 있는 최대 노출 (카메라 기본 15000)
     type: float
     node: AutoAlgorithmControl/AutoExposureExposureTimeUpperLimit
