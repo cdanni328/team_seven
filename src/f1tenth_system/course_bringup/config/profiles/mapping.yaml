@@ -1,0 +1,16 @@
+# 수동 매핑. ackermann_mux의 /teleop으로만 움직이고 /drive는 정지 상태다.
+mode_manager:
+  ros__parameters:
+    use_repeat: false
+    wait_for_repeat: true
+track_slam:
+  ros__parameters:
+    separate_sensor_layers: true
+    course_mode: mapping
+lap_planner:
+  ros__parameters:
+    course_mode: mapping
+    enable_repeat: false
+    map_wait: 15.0
+    opt_timeout: 60.0
+    v_cap: 7.0

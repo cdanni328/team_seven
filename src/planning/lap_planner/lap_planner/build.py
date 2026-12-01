@@ -95,7 +95,7 @@ def _select_path(path_opt, grid, ref, ref_clear, bp):
     raise BuildError('조향 한계와 여유 거리 조건을 함께 만족하는 경로가 없음')
 
 
-def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams):
+def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams, start_xy=None):
     info = {}
     t_all = time.monotonic()
 
@@ -120,6 +120,15 @@ def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams):
         normals = normals_closed(ref)
     info['n_moved'] = n_moved
     cor = corridor_bounds(ref, normals, grid, bp.margin, bp.max_corridor)
+    if start_xy is not None:
+        # 정지 출발 때도 기록한 진행 방향으로 경로에 진입하도록 출발선 양쪽을 고정한다.
+        start_idx = int(np.argmin(np.linalg.norm(ref - start_xy, axis=1)))
+        count = max(1, int(bp.wheelbase / ds))
+        entry = (start_idx + np.arange(-count, count + 1)) % len(ref)
+        if np.any(cor['lo'][entry] > 0) or np.any(cor['hi'][entry] < 0):
+            raise BuildError('수동 출발 궤적에서 차량 여유 거리를 확보할 수 없음')
+        cor['lo'][entry] = cor['hi'][entry] = 0.0
+        cor['fixed'][entry] = True
     ref_clear = grid.clearance(ref)
     info['n_fixed'] = int(np.count_nonzero(cor['fixed']))
     info['t_corridor'] = time.monotonic() - t

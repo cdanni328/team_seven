@@ -25,7 +25,9 @@ def generate_launch_description():
         DeclareLaunchArgument('slam_params_file',
                               default_value=os.path.join(share, 'config', 'track_slam.yaml'),
                               description='track_slam 파라미터 파일'),
+        DeclareLaunchArgument('profile_file', default_value=os.path.join(
+            get_package_share_directory('course_bringup'), 'config', 'profiles', 'safe.yaml')),
         Node(package='track_slam', executable='track_slam_node', name='track_slam',
              output='screen',
-             parameters=[LaunchConfiguration('slam_params_file'), {'use_sim_time': use_sim_time}]),
+             parameters=[LaunchConfiguration('slam_params_file'), LaunchConfiguration('profile_file'), {'use_sim_time': use_sim_time}]),
     ])

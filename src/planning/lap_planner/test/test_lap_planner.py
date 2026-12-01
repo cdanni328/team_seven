@@ -234,6 +234,19 @@ def test_build_synthetic_track_clearance(grid, driven):
     assert np.all(-squared_speed_delta <= 2.0 * bp.a_dec * gaps + 1e-6)
 
 
+def test_premapped_path_accepts_stationary_start(grid, driven):
+    rec, _ = recorded_lap(driven)
+    bp = BuildParams(v_cap=5.0)
+    result = build_repeat_path(rec.lap_xy(1), rec.p0, grid, bp, start_xy=rec.p0)
+    assert not result.info['used_reference']
+    tracker = PathTracker(result.path, result.speeds, TrackerParams(speed_step=0.2))
+    heading = driven[1][0]
+    for t in (0.0, 1.1):
+        speed, _, active, reason, _ = tracker.step(t, *rec.p0, heading, 0., 0., 0.)
+    assert active, reason
+    assert speed == pytest.approx(0.2)
+
+
 def test_build_rejects_path_beyond_steering_limit(grid, driven):
     rec, _ = recorded_lap(driven)
     with pytest.raises(BuildError, match='조향 한계'):

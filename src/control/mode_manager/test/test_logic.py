@@ -152,3 +152,19 @@ def test_zero_limit_stops_immediately_and_ramps_after():
     assert v == 0.0 and lg.source == 'stop'
     v, *_ = lg.step(t + 0.05, None, cmd, cmd, None, 2.0)
     assert 0.0 < v <= 3.0 * 0.025 + 1e-9
+
+
+def test_premapped_start_waits_for_first_authorized_repeat():
+    p = Params(wait_for_repeat=True, use_repeat=True, repeat_in_lane=True)
+    mm = ModeLogic(p)
+    def step(t, limit=5.0):
+        return mm.step(t, None, (2., 0.), None, (3., 0.), limit)[0]
+    assert step(0.) == 0.
+    mm.on_repeat_active(0.1, True)
+    assert step(0.1, 0.) == 0.
+    mm.on_repeat_active(0.2, False)
+    assert step(0.2) == 0.
+    mm.on_repeat_active(0.3, True)
+    assert step(0.3) > 0 and mm.source == 'repeat'
+    mm.on_repeat_active(0.4, False)
+    assert step(0.4) > 0 and mm.source == 'duct'

@@ -36,6 +36,7 @@ class Params:
         self.accel = 3.0                # 가감속 한계 [m/s^2]
         self.cmd_timeout = 0.25         # follower 명령이 이보다 오래되면 정지 [s]
         self.rate_hz = 40.0
+        self.wait_for_repeat = False
         self.use_repeat = False         # lap_planner 반복 주행 명령 사용 (프로파일 repeat에서 켬)
         self.repeat_in_lane = False     # repeat 프로파일에서 켜 전 구간 반복 경로 추종
         self.repeat_trust = 0.25        # 이 시간 안에 repeat_active가 true였으면 믿음 [s]
@@ -85,6 +86,7 @@ class ModeLogic:
         self.steer = 0.0
         self.repeat_ok_t = -1e9
         self.repeat_ok = False
+        self.used_repeat = False
         self.source = 'lane' if self.mode == 'LANE' else 'duct'
 
     def on_repeat_active(self, now, ok):
@@ -130,9 +132,12 @@ class ModeLogic:
         repeat_ok = (p.use_repeat and self.repeat_ok and now - self.repeat_ok_t < p.repeat_trust
                      and repeat_cmd is not None
                      and (p.repeat_in_lane or (self.mode == 'DUCT' and duct_confirmed)))
+        if p.wait_for_repeat and not self.used_repeat and not repeat_ok:
+            speed_limit = 0.0
         if speed_limit == 0.0:
             cmd, self.source = (0.0, self.steer), 'stop'
         elif repeat_ok:
+            self.used_repeat = True
             cmd, self.source = repeat_cmd, 'repeat'
         elif self.mode == 'DUCT' or p.lane_mode_command == 'duct':
             cmd, self.source = duct_cmd, 'duct'

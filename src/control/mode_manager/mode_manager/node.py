@@ -25,7 +25,7 @@ class ModeManager(Node):
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
-        for n in ['use_repeat', 'repeat_in_lane']:
+        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
         kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()

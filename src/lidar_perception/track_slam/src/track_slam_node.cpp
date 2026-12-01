@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 #include "localization.hpp"
 #include "pose_graph.hpp"
+#include "track_slam/msg/frozen_course.hpp"
 
 #include <algorithm>
+#include <array>
+#include <deque>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -14,6 +17,9 @@
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <message_filters/subscriber.h>
+#include <message_filters/time_synchronizer.h>
+#include <nav_msgs/msg/grid_cells.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -36,6 +42,64 @@ using LaserScan = sensor_msgs::msg::LaserScan;
 using karto::LocalizedRangeScan;
 using karto::LocalizedRangeScanVector;
 using karto::Pose2;
+
+using Points = karto::PointVectorDouble;
+using Path = nav_msgs::msg::Path;
+
+struct SensorHits
+{
+  Points lidar;
+  Points lanes;
+};
+
+using Course = msg::FrozenCourse;
+
+std::vector<float> pack_points(const Points & points)
+{
+  std::vector<float> xy;
+  xy.reserve(2 * points.size());
+  for (const auto & p : points) {
+    xy.push_back(p.GetX());
+    xy.push_back(p.GetY());
+  }
+  return xy;
+}
+
+Points unpack_points(const std::vector<float> & xy)
+{
+  if (xy.size() % 2 != 0) {
+    throw std::invalid_argument("invalid sensor layer");
+  }
+  Points points;
+  points.reserve(xy.size() / 2);
+  for (std::size_t i = 0; i < xy.size(); i += 2) {
+    if (!std::isfinite(xy[i]) || !std::isfinite(xy[i + 1])) {
+      throw std::invalid_argument("invalid map point");
+    }
+    points.emplace_back(xy[i], xy[i + 1]);
+  }
+  return points;
+}
+
+void append_transformed(Points & output, const Points & input, const Pose2 & pose)
+{
+  const double c = std::cos(pose.GetHeading()), s = std::sin(pose.GetHeading());
+  for (const auto & p : input) {
+    output.emplace_back(pose.GetX() + c * p.GetX() - s * p.GetY(),
+      pose.GetY() + s * p.GetX() + c * p.GetY());
+  }
+}
+
+Points sampled(const Points & points, std::size_t limit)
+{
+  const auto count = std::min(limit, points.size());
+  Points result;
+  result.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    result.push_back(points[i * points.size() / count]);
+  }
+  return result;
+}
 
 geometry_msgs::msg::Quaternion quaternion(double yaw)
 {
@@ -115,17 +179,54 @@ public:
 
     const auto latched = rclcpp::QoS(1).transient_local().reliable();
     map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("/map", latched);
+    lane_cells_pub_ = create_publisher<nav_msgs::msg::GridCells>("/track_slam/lane_cells", latched);
     reference_pub_ = create_publisher<nav_msgs::msg::Path>("/track_slam/reference", latched);
     valid_pub_ = create_publisher<std_msgs::msg::Bool>("/track_slam/localization_ok", 10);
     lap_sub_ = create_subscription<std_msgs::msg::Int32>(
       "/lap", 10, [this](std_msgs::msg::Int32::ConstSharedPtr lap) {
         if (lap->data == 1 && !closure_deadline_ && !frozen_) {
           closure_deadline_ = now() + rclcpp::Duration::from_seconds(closure_wait_);
+          // 수동 운전자가 선을 지나 멈춰도 마지막 키프레임으로 폐합할 수 있다.
+          if (course_pub_ && !keyframes_.empty()) {
+            auto & last = *keyframes_.back();
+            if (try_close(last, last.GetOdometricPose())) {
+              freeze(now(), true);
+            }
+          }
         }
       });
-    scan_sub_ = create_subscription<LaserScan>(
-      scan_topic, rclcpp::SensorDataQoS().keep_last(2),
-      [this](LaserScan::ConstSharedPtr scan) {on_scan(*scan);});
+    separate_layers_ = declare_parameter("separate_sensor_layers", false);
+    const auto course_mode = declare_parameter("course_mode", std::string("online"));
+    if (course_mode == "mapping") {
+      course_pub_ = create_publisher<Course>("/track_slam/course_snapshot", latched);
+    } else if (course_mode == "saved") {
+      course_sub_ = create_subscription<Course>("/track_slam/course_snapshot", latched,
+        [this](Course::ConstSharedPtr course) {restore(*course);});
+    }
+    if (separate_layers_) {
+      raw_filter_.subscribe(this, "/scan", rmw_qos_profile_sensor_data);
+      fused_filter_.subscribe(this, scan_topic, rmw_qos_profile_sensor_data);
+      scan_pair_ = std::make_unique<ScanPair>(raw_filter_, fused_filter_, 12);
+      scan_pair_->registerCallback(
+        [this](const LaserScan::ConstSharedPtr & raw, const LaserScan::ConstSharedPtr & fused,
+          const auto & ...) {
+          on_scan(*fused, raw.get());
+        });
+    } else {
+      scan_sub_ = create_subscription<LaserScan>(
+        scan_topic, rclcpp::SensorDataQoS().keep_last(2),
+        [this](LaserScan::ConstSharedPtr scan) {on_scan(*scan);});
+    }
+    const std::array<std::string, 2> topics{"/lane/left_path", "/lane/right_path"};
+    for (std::size_t i = 0; i < topics.size(); ++i) {
+      lane_subs_[i] = create_subscription<Path>(topics[i], 10, [this, i](Path::ConstSharedPtr p) {
+        auto & history = paths_[i];
+        history.push_back(std::move(p));
+        if (history.size() > 12) {
+          history.pop_front();
+        }
+      });
+    }
     map_timer_ = create_wall_timer(
       std::chrono::duration<double>(map_interval), [this]() {
         if (!frozen_ && !keyframes_.empty()) {
@@ -137,6 +238,34 @@ public:
   }
 
 private:
+  void restore(const Course & course)
+  {
+    if (frozen_) {
+      return;
+    }
+    const auto & grid = course.grid;
+    if (course.reference.poses.empty() || grid.header.frame_id != map_frame_ ||
+      grid.info.resolution <= 0 || course.lidar_xy.empty())
+    {
+      RCLCPP_ERROR(get_logger(), "Invalid saved course");
+      return;
+    }
+    frozen_matcher_ = std::make_unique<FrozenMapMatcher>(
+      unpack_points(course.lidar_xy), unpack_points(course.lane_xy), grid.info.resolution);
+    const auto & start = course.reference.poses.front().pose;
+    start_seed_.emplace(start.position.x, start.position.y, tf2::getYaw(start.orientation));
+    frozen_ = true;
+    auto map = grid;
+    auto lanes = course.lane_cells;
+    auto reference = course.reference;
+    map.header.stamp = now();
+    reference.header.stamp = lanes.header.stamp = map.header.stamp;
+    map_pub_->publish(map);
+    lane_cells_pub_->publish(lanes);
+    reference_pub_->publish(reference);
+    RCLCPP_INFO(get_logger(), "Saved map loaded; waiting for start-line localization");
+  }
+
   void configure_mapper(double min_distance, double min_heading)
   {
     mapper_.setParamUseScanMatching(true);
@@ -221,8 +350,63 @@ private:
     return returns >= 20 ? std::make_unique<LocalizedRangeScan>(laser_name_, readings) : nullptr;
   }
 
-  void on_scan(const LaserScan & scan)
+  SensorHits sensor_hits(const LaserScan & raw, const rclcpp::Time & stamp)
   {
+    SensorHits hits;
+    // 융합 전 원본으로 차선 뒤에 있는 실제 반사점도 보존한다.
+    Points laser_points;
+    for (std::size_t i = 0; i < raw.ranges.size(); ++i) {
+      const double r = raw.ranges[i];
+      if (!(r > laser_->GetMinimumRange() && r < laser_->GetRangeThreshold())) {
+        continue;
+      }
+      const double a = raw.angle_min + static_cast<double>(i) * raw.angle_increment;
+      laser_points.emplace_back(r * std::cos(a), (reversed_ ? -r : r) * std::sin(a));
+    }
+    append_transformed(hits.lidar, laser_points, laser_->GetOffsetPose());
+    hits.lanes = camera_hits(stamp);
+    return hits;
+  }
+
+  Points camera_hits(const rclcpp::Time & stamp)
+  {
+    Points result;
+    for (const auto & history : paths_) {
+      for (auto it = history.rbegin(); it != history.rend(); ++it) {
+        const auto & path = **it;
+        const rclcpp::Time exposure(path.header.stamp, stamp.get_clock_type());
+        if (exposure > stamp) {
+          continue;
+        }
+        if ((stamp - exposure).seconds() > 0.15 || path.poses.empty()) {
+          break;
+        }
+        try {
+          // 영상 촬영 시점과 LiDAR 스캔 시점 사이의 차량 이동을 보상한다.
+          const auto tf = tf_buffer_.lookupTransform(base_frame_, stamp, path.header.frame_id,
+            exposure, odom_frame_, rclcpp::Duration::from_seconds(0.015));
+          Points lane;
+          for (const auto & ps : path.poses) {
+            const auto & p = ps.pose.position;
+            if (std::isfinite(p.x) && std::isfinite(p.y)) {
+              lane.emplace_back(p.x, p.y);
+            }
+          }
+          append_transformed(result, lane, planar_pose(tf.transform));
+        } catch (const tf2::TransformException & ex) {
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "Lane TF unavailable: %s", ex.what());
+        }
+        break;
+      }
+    }
+    return result;
+  }
+
+  void on_scan(const LaserScan & scan, const LaserScan * raw = nullptr)
+  {
+    if (course_sub_ && !frozen_) {
+      return;
+    }
     if (scan.ranges.size() < 20 || !std::isfinite(scan.angle_min) ||
       !std::isfinite(scan.angle_increment) || scan.angle_increment <= 0.0 ||
       !std::isfinite(scan.range_min) || !std::isfinite(scan.range_max))
@@ -251,6 +435,25 @@ private:
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "Laser geometry changed");
         return;
       }
+      SensorHits hits;
+      if (raw) {
+        if (raw->header.frame_id != scan_frame_ || raw->ranges.size() != scan_size_ ||
+          raw->angle_min != scan.angle_min || raw->angle_increment != scan.angle_increment)
+        {
+          publish_valid(false);
+          return;
+        }
+        if (start_seed_) {
+          correct_transform(odom, *start_seed_);
+          start_seed_.reset();
+        }
+        hits = sensor_hits(*raw, stamp);
+        if (frozen_) {
+          last_processed_ = stamp;
+          publish_valid(localize(hits, odom, stamp));
+          return;
+        }
+      }
       auto observation = make_scan(scan);
       last_processed_ = stamp;
       if (!observation) {
@@ -262,9 +465,11 @@ private:
       observation->SetCorrectedPose(odom);
 
       if (frozen_) {
-        publish_valid(localize(*observation, odom, stamp));
+        observation->SetCorrectedPose(Pose2());
+        hits.lidar = observation->GetPointReadings(true);
+        publish_valid(localize(hits, odom, stamp));
       } else {
-        add_keyframe(std::move(observation), odom, stamp);
+        add_keyframe(std::move(observation), odom, stamp, std::move(hits));
       }
     } catch (const tf2::TransformException & ex) {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 3000, "Scan TF unavailable: %s", ex.what());
@@ -276,7 +481,8 @@ private:
   }
 
   void add_keyframe(
-    std::unique_ptr<LocalizedRangeScan> scan, const Pose2 & odom, const rclcpp::Time & stamp)
+    std::unique_ptr<LocalizedRangeScan> scan, const Pose2 & odom, const rclcpp::Time & stamp,
+    SensorHits hits)
   {
     if (mapper_.Process(scan.get())) {
       if (!keyframes_.empty()) {
@@ -285,6 +491,10 @@ private:
       auto * stored = scan.get();
       dataset_.Add(scan.release());
       keyframes_.push_back(stored);
+      if (!separate_layers_) {
+        hits.lanes = camera_hits(stamp);
+      }
+      keyframe_hits_.push_back(std::move(hits));
       if (odom_distance_ <= 2.5) {
         start_chain_.push_back(stored);
       }
@@ -343,26 +553,20 @@ private:
   }
 
   bool localize(
-    LocalizedRangeScan & observation, const Pose2 & odom, const rclcpp::Time & stamp)
+    const SensorHits & hits, const Pose2 & odom, const rclcpp::Time & stamp)
   {
     if (!frozen_matcher_) {
       return false;
     }
     const auto predicted = karto::Transform(Pose2(), map_from_odom_).TransformPose(odom);
-    observation.SetCorrectedPose(Pose2());
-    const auto & returns = observation.GetPointReadings(true);
-    if (returns.size() < 20) {
+    if (hits.lidar.size() + hits.lanes.size() < (separate_layers_ ? 8u : 20u)) {
       return false;
     }
-    karto::PointVectorDouble points;
-    const auto count = std::min<std::size_t>(128, returns.size());
-    points.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-      points.push_back(returns[i * returns.size() / count]);
-    }
+    const auto points = sampled(hits.lidar, 128);
+    const auto lanes = sampled(hits.lanes, 64);
 
     const auto tracked = frozen_matcher_->track(
-      predicted, points, localization_max_translation_, localization_max_heading_, odom_prior_);
+      predicted, points, localization_max_translation_, localization_max_heading_, odom_prior_, lanes);
     if (!recovering_ && tracked.response >= localization_min_response_) {
       failures_ = 0;
       correct_transform(odom, tracked.pose);
@@ -389,7 +593,7 @@ private:
     const auto recovered = tracked.response >= relocalization_min_response_ ?
       std::optional<Match>(tracked) : frozen_matcher_->recover(
       predicted, points, relocalization_max_translation_, relocalization_max_heading_,
-      relocalization_min_response_);
+      relocalization_min_response_, lanes);
     if (!recovered) {
       pending_recovery_.reset();
       return false;
@@ -421,7 +625,7 @@ private:
   void publish_transform()
   {
     const auto stamp = now();
-    if (keyframes_.empty()) {
+    if (keyframes_.empty() && !(course_sub_ && frozen_ && !start_seed_)) {
       return;
     }
     // Keep the last map correction for dead reckoning. The planner separately gates on scan match validity.
@@ -449,8 +653,23 @@ private:
     if (!grid || grid->GetWidth() <= 0 || grid->GetHeight() <= 0) {
       return false;
     }
+    SensorHits map;
+    for (std::size_t i = 0; i < keyframe_hits_.size(); ++i) {
+      const auto pose = keyframes_[i]->GetCorrectedPose();
+      append_transformed(map.lanes, keyframe_hits_[i].lanes, pose);
+      if (frozen_ && separate_layers_) {
+        append_transformed(map.lidar, keyframe_hits_[i].lidar, pose);
+      }
+    }
     if (frozen_) {
-      frozen_matcher_ = std::make_unique<FrozenMapMatcher>(*grid);
+      if (separate_layers_) {
+        frozen_matcher_ = std::make_unique<FrozenMapMatcher>(map.lidar, map.lanes, resolution_);
+        RCLCPP_INFO(get_logger(), "Frozen sensor layers: %zu LiDAR hits, %zu lane hits",
+          map.lidar.size(), map.lanes.size());
+      } else {
+        frozen_matcher_ = std::make_unique<FrozenMapMatcher>(*grid);
+      }
+      keyframe_hits_.clear();
     }
     nav_msgs::msg::OccupancyGrid msg;
     msg.header.stamp = stamp;
@@ -463,16 +682,46 @@ private:
     msg.info.origin.position.x = origin.GetX();
     msg.info.origin.position.y = origin.GetY();
     msg.info.origin.orientation.w = 1.0;
+    nav_msgs::msg::GridCells lanes;
+    lanes.header = msg.header;
+    lanes.cell_width = lanes.cell_height = msg.info.resolution;
+    // 차선 샘플 간격은 10 cm다. 인접한 5 cm 점유 셀까지 확인해 RViz 지도 셀과 맞춘다.
+    std::vector<bool> lane_mask(msg.info.width * msg.info.height);
+    for (const auto & point : map.lanes) {
+      const auto cell = grid->WorldToGrid(point);
+      for (int y = cell.GetY() - 1; y <= cell.GetY() + 1; ++y) {
+        for (int x = cell.GetX() - 1; x <= cell.GetX() + 1; ++x) {
+          if (grid->IsValidGridIndex({x, y})) {
+            lane_mask[y * msg.info.width + x] = true;
+          }
+        }
+      }
+    }
     msg.data.reserve(static_cast<std::size_t>(msg.info.width) * msg.info.height);
     for (int y = 0; y < grid->GetHeight(); ++y) {
       const auto * row = grid->GetDataPointer() + y * grid->GetWidthStep();
       for (int x = 0; x < grid->GetWidth(); ++x) {
         const auto cell = row[x];
+        if (cell == karto::GridStates_Occupied && lane_mask[y * msg.info.width + x]) {
+          geometry_msgs::msg::Point center;
+          center.x = origin.GetX() + (x + 0.5) * resolution_;
+          center.y = origin.GetY() + (y + 0.5) * resolution_;
+          center.z = 0.01;
+          lanes.cells.push_back(center);
+        }
         msg.data.push_back(
           cell == karto::GridStates_Occupied ? 100 : cell == karto::GridStates_Free ? 0 : -1);
       }
     }
+    if (frozen_ && course_pub_) {
+      snapshot_ = std::make_unique<Course>();
+      snapshot_->grid = msg;
+      snapshot_->lane_cells = lanes;
+      snapshot_->lidar_xy = pack_points(map.lidar);
+      snapshot_->lane_xy = pack_points(map.lanes);
+    }
     map_pub_->publish(msg);
+    lane_cells_pub_->publish(lanes);
     return true;
   }
 
@@ -501,6 +750,10 @@ private:
       reference.poses.push_back(p);
     }
     reference_pub_->publish(reference);
+    if (snapshot_) {
+      snapshot_->reference = reference;
+      course_pub_->publish(std::move(snapshot_));
+    }
     RCLCPP_INFO(get_logger(), "Frozen map and reference published (%zu keyframes)", keyframes_.size());
   }
 
@@ -513,6 +766,13 @@ private:
   karto::LaserRangeFinder * laser_ = nullptr;
   std::unique_ptr<karto::ScanMatcher> closure_matcher_;
   std::unique_ptr<FrozenMapMatcher> frozen_matcher_;
+  using ScanPair = message_filters::TimeSynchronizer<LaserScan, LaserScan>;
+  message_filters::Subscriber<LaserScan> raw_filter_, fused_filter_;
+  std::unique_ptr<ScanPair> scan_pair_;
+  std::array<rclcpp::Subscription<Path>::SharedPtr, 2> lane_subs_;
+  std::array<std::deque<Path::ConstSharedPtr>, 2> paths_;
+  std::vector<SensorHits> keyframe_hits_;
+  bool separate_layers_ = false;
   LocalizedRangeScanVector keyframes_;
   LocalizedRangeScanVector start_chain_;
   Pose2 map_from_odom_;
@@ -541,6 +801,10 @@ private:
   double relocalization_max_heading_;
   double relocalization_min_response_;
   OdomPrior odom_prior_;
+  std::unique_ptr<Course> snapshot_;
+  std::optional<Pose2> start_seed_;
+  rclcpp::Publisher<Course>::SharedPtr course_pub_;
+  rclcpp::Subscription<Course>::SharedPtr course_sub_;
   double angle_increment_ = 0.0;
   double angle_min_ = 0.0;
   double odom_distance_ = 0.0;
@@ -550,6 +814,7 @@ private:
   bool reversed_ = false;
   bool frozen_ = false;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr map_pub_;
+  rclcpp::Publisher<nav_msgs::msg::GridCells>::SharedPtr lane_cells_pub_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr reference_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr valid_pub_;
   rclcpp::Subscription<std_msgs::msg::Int32>::SharedPtr lap_sub_;

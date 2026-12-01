@@ -104,7 +104,8 @@ class Sim(Node):
         self.static_tf.sendTransform(st)
 
         self.create_subscription(PoseWithCovarianceStamped, '/sim/initialpose', self.on_initial_pose, 10)
-        self.create_subscription(AckermannDriveStamped, '/drive', self.on_drive, 10)
+        command_topic = '/teleop' if dp('profile', 'repeat').value == 'mapping' else '/drive'
+        self.create_subscription(AckermannDriveStamped, command_topic, self.on_drive, 10)
         self.create_subscription(String, '/source', lambda m: setattr(self, 'source', m.data), 10)
         self.create_subscription(String, '/mode', lambda m: setattr(self, 'mode', m.data), 10)
         self.create_subscription(String, '/lap_planner/state', lambda m: setattr(self, 'lap_planner_state', m.data), 10)

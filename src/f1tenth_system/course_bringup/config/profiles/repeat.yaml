@@ -12,3 +12,6 @@ lap_planner:
     enable_repeat: true
 
     v_cap: 7.0
+track_slam:
+  ros__parameters:
+    separate_sensor_layers: true

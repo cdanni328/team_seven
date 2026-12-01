@@ -65,6 +65,9 @@ class LapPlanner(Node):
         dp = self.declare_parameter
         f = lambda n, v: float(dp(n, float(v)).value)  # noqa: E731
         self.enable_repeat = bool(dp('enable_repeat', False).value)
+        self.course_mode = str(dp('course_mode', 'online').value)
+        self.course_file = os.path.expanduser(str(dp('course_file', '~/.ros/courses/track.zip').value))
+        self.snapshot = None
         self.map_frame = str(dp('map_frame', 'map').value)
         self.base_frame = str(dp('base_frame', 'base_link').value)
         scan_topic = str(dp('scan_topic', '/scan').value)
@@ -89,6 +92,8 @@ class LapPlanner(Node):
             reengage_time=f('reengage_time', 1.0), reengage_lateral=f('reengage_lateral', 0.15),
             obstacle_min_points=int(dp('obstacle_min_points', 3).value),
             obstacle_known_tol=f('obstacle_known_tol', 0.10))
+        if self.course_mode == 'saved':
+            self.tp.speed_step = self.bp.a_acc * max(self.tp.predict_t, 1.0 / self.rate_hz)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
         self.steering_lookup = None
         if self.enable_repeat:
@@ -137,6 +142,23 @@ class LapPlanner(Node):
         self.pub_drive = self.create_publisher(AckermannDriveStamped, '/repeat/drive', 10)
         self.pub_active = self.create_publisher(Bool, '/repeat/active', 10)
 
+        if self.course_mode in ('mapping', 'saved'):
+            from track_slam.msg import FrozenCourse
+            if self.course_mode == 'mapping':
+                self.create_subscription(FrozenCourse, '/track_slam/course_snapshot',
+                                         self.on_snapshot, latched)
+            else:
+                from lap_planner.course_archive import load_course
+                if not self.enable_repeat:
+                    raise ValueError('저장 코스 주행에는 MAP 제어기가 필요합니다')
+                course, path, speeds = load_course(self.course_file, self.map_frame)
+                grid = GridMap.from_msg(course.grid)
+                self.install_tracker(path, np.minimum(speeds, self.bp.v_cap), grid)
+                self.fsm.load_course()
+                self.course_pub = self.create_publisher(FrozenCourse, '/track_slam/course_snapshot', latched)
+                self.course_pub.publish(course)
+                self.get_logger().info(f'저장 코스 로드 완료: {len(path)}개 웨이포인트, {self.course_file}')
+
         self.tick = 0
         self.t_last_slow = 0.0
         self.t_last_tfwarn = 0.0
@@ -164,6 +186,15 @@ class LapPlanner(Node):
         points = points[np.isfinite(points).all(axis=1)]
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         self.lane_paths[side] = (stamp, points[np.argsort(points[:, 0])])
+
+    def on_snapshot(self, msg):
+        self.snapshot = msg
+
+    def install_tracker(self, path, speeds, grid):
+        self.tracker = PathTracker(path, speeds, self.tp,
+                                   known_clearance=grid.clearance if grid is not None else None,
+                                   steering_lookup=self.steering_lookup)
+        self.pub_path.publish(make_path(path, self.map_frame, self.get_clock().now().to_msg()))
 
     def on_map(self, msg):
         self.map_msg = msg
@@ -213,6 +244,7 @@ class LapPlanner(Node):
         lap_tf = self.recorder.lap_xy(1)
         p0 = self.recorder.p0.copy()
         map_msg = self.map_msg
+        snapshot = self.snapshot
         bp = self.bp
         graph_points = np.array([(p.pose.position.x, p.pose.position.y)
                                  for p in self.reference_msg.poses], dtype=float)
@@ -222,10 +254,21 @@ class LapPlanner(Node):
         def work():
             res, err = None, ''
             try:
+                if snapshot is not None:
+                    from lap_planner.course_archive import save_course
+                    map_file = os.path.splitext(self.course_file)[0] + '.map.zip'
+                    save_course(map_file, snapshot)
+                    self.get_logger().info(f'확정 지도 저장 완료: {map_file}')
                 if lap_graph is None:
                     raise BuildError('확정 지도에서 닫힌 첫 바퀴 경로를 찾지 못함')
                 grid = GridMap.from_msg(map_msg)
-                res = build_repeat_path(lap_graph, p0, grid, bp)
+                res = build_repeat_path(lap_graph, p0, grid, bp,
+                                        start_xy=graph_points[0] if snapshot is not None else None)
+                if snapshot is not None:
+                    if res.info['used_reference']:
+                        raise BuildError('최적화 실패로 지도만 저장했습니다')
+                    save_course(self.course_file, snapshot, res)
+                    self.get_logger().info(f'최적 경로·목표 속도 저장 완료: {self.course_file}')
                 out = (True, res)
             except BuildError as e:
                 err = str(e)
@@ -278,13 +321,10 @@ class LapPlanner(Node):
                 f'고정 점 {i["n_fixed"]}개, 보정 점 {i["n_moved"]}개, 최소 여유 {i["min_clearance"]:.3f} m, '
                 f'평활화 {i["smoothing_sigma"]:.2f} m, 최대 곡률 {i["max_curvature"]:.2f} 1/m, '
                 f'곡률 비용 {i["curv_ref"]:.4f} → {i["curv_opt"]:.4f}, 속도 {i["v_min"]:.2f}~{i["v_max"]:.2f} m/s')
-            self.tracker = PathTracker(
-                payload.path, payload.speeds, self.tp,
-                known_clearance=payload.grid.clearance if payload.grid is not None else None,
-                steering_lookup=self.steering_lookup)
-            self.pub_path.publish(make_path(payload.path, self.map_frame, self.get_clock().now().to_msg()))
+            self.install_tracker(payload.path, payload.speeds, payload.grid)
         else:
-            self.get_logger().error(f'경로 생성 실패 → 반응형 주행 계속: {payload}')
+            action = '수동 모드 유지' if self.course_mode == 'mapping' else '반응형 주행 계속'
+            self.get_logger().error(f'경로 생성 실패 → {action}: {payload}')
         self.fsm.build_finished(ok)
         self.log_state()
 
@@ -310,7 +350,9 @@ class LapPlanner(Node):
                 self.fsm.started()
                 self.get_logger().info(f'출발 감지: 출발선 ({x:.2f}, {y:.2f}), 방향 {math.degrees(yaw):.0f}°')
                 self.log_state()
-            elif st != WAIT_START and self.tick % 2 == 0:   # 20 Hz 기록
+            elif st == REPEAT and not self.recorder.started and self.localization_ok:
+                self.recorder.start(x, y, yaw, now, self.mode)
+            elif self.recorder.started and st != WAIT_START and self.tick % 2 == 0:   # 20 Hz 기록
                 if self.recorder.update(x, y, yaw, now, self.mode):
                     self.get_logger().info(
                         f'🏁 {self.recorder.laps}바퀴 완료 (누적 {self.recorder.total_dist:.1f} m)')
@@ -324,10 +366,12 @@ class LapPlanner(Node):
             if self.build_thread is None:
                 if (self.map_msg is not None and self.reference_msg is not None
                         and self.map_msg.header.frame_id == self.reference_msg.header.frame_id == self.map_frame
-                        and self.map_msg.header.stamp == self.reference_msg.header.stamp):
+                        and self.map_msg.header.stamp == self.reference_msg.header.stamp
+                        and (self.course_mode != 'mapping' or (self.snapshot is not None and
+                             self.snapshot.grid.header.stamp == self.map_msg.header.stamp))):
                     self.start_build()
                 elif now - self.build_req_t >= self.map_wait:
-                    self.get_logger().warn('확정 지도·경로 대기 시간 초과. 반응형 주행 유지')
+                    self.get_logger().warn('확정 지도·경로 대기 시간 초과')
                     self.fsm.build_finished(False)
                     self.log_state()
             elif not self.build_thread.is_alive():

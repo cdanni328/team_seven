@@ -24,6 +24,7 @@ class TrackerParams:
         self.m_l1 = 0.3
         self.l1_min = 0.5
         self.l1_max = 2.0
+        self.speed_step = math.inf       # 현재 실측 속도에서 한 번에 요청할 수 있는 증가량 [m/s]
         self.predict_t = 0.1
         self.speed_lookahead = 0.5       # 이 거리 앞까지 속도 프로파일 최솟값 [m]
         self.search_window = 40          # 가장 가까운 점은 직전 인덱스 ±이 범위에서만
@@ -201,7 +202,7 @@ class PathTracker:
         if steer_cmd is None:
             steer_cmd = math.atan(p.wheelbase * curvature)
         steer_cmd = max(-p.max_steer, min(p.max_steer, steer_cmd))
-        speed_cmd = self.speed_ahead(ip)
+        speed_cmd = min(self.speed_ahead(ip), max(0.0, v) + p.speed_step)
 
         reasons = []
         if tf_age > p.tf_max_age:

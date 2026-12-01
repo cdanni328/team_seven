@@ -21,8 +21,10 @@ def generate_launch_description():
     share = get_package_share_directory('course_bringup')
     launch_dir = os.path.join(share, 'launch')
     return LaunchDescription([
+        DeclareLaunchArgument('course_file', default_value='~/.ros/courses/track.zip',
+                              description='mapping 저장 / premapped 로드 코스 파일'),
         DeclareLaunchArgument('profile', default_value='safe',
-                              description='safe(1차 시도) / repeat(2차 시도) / fast'),
+                              description='safe / repeat / fast / mapping / premapped'),
         DeclareLaunchArgument('use_slam', default_value='true',
                               description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_rviz', default_value='false',
@@ -38,6 +40,7 @@ def generate_launch_description():
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(launch_dir, 'autonomy_launch.py')),
                 launch_arguments={'profile': LaunchConfiguration('profile'),
+                                  'course_file': LaunchConfiguration('course_file'),
                                   'use_slam': LaunchConfiguration('use_slam'),
                                   'use_rviz': LaunchConfiguration('use_rviz')}.items()),
         ]),

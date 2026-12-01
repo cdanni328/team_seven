@@ -32,6 +32,9 @@ class LapFSM:
     def should_start(self, speed):
         return self.state == WAIT_START and abs(speed) > self.start_speed
 
+    def load_course(self):
+        return self._go(REPEAT)
+
     def started(self):
         return self._go(RECORD)
 

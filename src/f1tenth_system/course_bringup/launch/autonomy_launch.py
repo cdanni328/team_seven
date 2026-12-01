@@ -7,8 +7,8 @@ race_launch.py가 bringup_launch.py(센서·VESC·조이스틱·mux)와 함께 �
   ros2 launch course_bringup autonomy_launch.py profile:=repeat use_sim_time:=true   # bag 재생 (--clock)
   ros2 launch course_bringup autonomy_launch.py use_slam:=false   # 차선 검출만 확인 (lane_check.rviz)
 
-RViz(use_rviz, 기본 true)는 카메라 차선(/lane/left_path, /lane/right_path, /lane/center_path)을 분홍색으로,
-HSV 마스크 디버그 영상(/lane/debug_image)을 함께 보여 준다. use_slam:=true면 race.rviz(Fixed Frame map),
+RViz(use_rviz, 기본 true)는 카메라 차선과 HSV 마스크 디버그 영상(/lane/debug_image)을 보여 준다.
+race.rviz에서 감지한 좌우 차선과 지도에 누적된 차선은 노란색이다. use_slam:=true면 race.rviz(Fixed Frame map),
 false면 lane_check.rviz(Fixed Frame base_link: 오도메트리·SLAM 없이 차체 기준으로 표시)를 쓴다.
 
 프로파일(config/profiles/<profile>.yaml)은 노드 이름별 파라미터 덮어쓰기 파일이다.
@@ -47,8 +47,10 @@ def generate_launch_description():
     joy_guard = {'require_joystick': ParameterValue(LaunchConfiguration('require_joystick'), value_type=bool)}
 
     return LaunchDescription([
+        DeclareLaunchArgument('course_file', default_value='~/.ros/courses/track.zip',
+                              description='mapping 저장 / premapped 로드 코스 파일'),
         DeclareLaunchArgument('profile', default_value='safe',
-                              description='safe(1차 시도) / repeat(2차 시도) / fast'),
+                              description='safe / repeat / fast / mapping / premapped'),
         DeclareLaunchArgument('use_slam', default_value='true',
                               description='false면 track_slam, lap_planner를 띄우지 않음'),
         DeclareLaunchArgument('use_sim_time', default_value='false',
@@ -56,7 +58,7 @@ def generate_launch_description():
         DeclareLaunchArgument('require_joystick', default_value='true',
                               description='true면 조이스틱 AUTONOMOUS일 때만 주행 (실차). 시뮬레이션만 false'),
         DeclareLaunchArgument('use_rviz', default_value='true',
-                              description='RViz로 카메라 차선(분홍)과 HSV 디버그 영상 표시'),
+                              description='RViz로 카메라 차선과 HSV 디버그 영상 표시'),
         DeclareLaunchArgument('rviz_config', default_value=default_rviz,
                               description='기본: use_slam true면 race.rviz, false면 lane_check.rviz'),
         # 인지
@@ -70,8 +72,10 @@ def generate_launch_description():
         GroupAction(condition=use_slam, actions=[
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(share, 'launch', 'slam_launch.py')),
-                launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time')}.items()),
-            node('lap_planner', 'lap_planner_node', 'lap_planner'),
+                launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time'),
+                                  'profile_file': profile}.items()),
+            node('lap_planner', 'lap_planner_node', 'lap_planner', extra={
+                'course_file': ParameterValue(LaunchConfiguration('course_file'), value_type=str)}),
         ]),
         Node(package='rviz2', executable='rviz2', name='rviz2', output='log',
              arguments=['-d', LaunchConfiguration('rviz_config')], parameters=[sim],

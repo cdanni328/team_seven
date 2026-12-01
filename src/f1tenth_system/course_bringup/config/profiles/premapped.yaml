@@ -1,0 +1,18 @@
+# 출발선에서 저장 코스를 로드하고 정합 후 MAP 추종을 시작한다.
+duct_follower:
+  ros__parameters:
+    max_speed: 5.0
+mode_manager:
+  ros__parameters:
+    wait_for_repeat: true
+    use_repeat: true
+    repeat_in_lane: true
+track_slam:
+  ros__parameters:
+    separate_sensor_layers: true
+    course_mode: saved
+lap_planner:
+  ros__parameters:
+    course_mode: saved
+    enable_repeat: true
+    v_cap: 7.0

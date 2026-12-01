@@ -35,9 +35,26 @@ void visit_grid(
     }
   }
 }
+LikelihoodField field_from_hits(const karto::PointVectorDouble & hits, double resolution)
+{
+  karto::BoundingBox2 bounds;
+  bounds.Add(hits.empty() ? karto::Vector2<double>() : hits.front());
+  for (const auto & point : hits) {
+    bounds.Add(point);
+  }
+  const karto::Vector2<double> margin(0.35, 0.35);
+  const auto origin = bounds.GetMinimum() - margin;
+  const auto size = bounds.GetMaximum() + margin - origin;
+  karto::OccupancyGrid grid(1 + std::ceil(size.GetX() / resolution),
+    1 + std::ceil(size.GetY() / resolution), origin, resolution);
+  for (const auto & point : hits) {
+    *grid.GetDataPointer(grid.WorldToGrid(point)) = karto::GridStates_Occupied;
+  }
+  return LikelihoodField(grid);
+}
 }  // namespace
 
-FrozenMapMatcher::FrozenMapMatcher(const karto::OccupancyGrid & grid)
+LikelihoodField::LikelihoodField(const karto::OccupancyGrid & grid)
 : width_(grid.GetWidth()), height_(grid.GetHeight()),
   scale_(grid.GetCoordinateConverter()->GetScale()),
   offset_(grid.GetCoordinateConverter()->GetOffset()),
@@ -70,7 +87,7 @@ FrozenMapMatcher::FrozenMapMatcher(const karto::OccupancyGrid & grid)
   }
 }
 
-double FrozenMapMatcher::response(const Pose2 & pose, const karto::PointVectorDouble & points) const
+double LikelihoodField::response(const Pose2 & pose, const karto::PointVectorDouble & points) const
 {
   const double c = std::cos(pose.GetHeading()) * scale_;
   const double s = std::sin(pose.GetHeading()) * scale_;
@@ -94,11 +111,35 @@ double FrozenMapMatcher::response(const Pose2 & pose, const karto::PointVectorDo
   return sum / points.size();
 }
 
+FrozenMapMatcher::FrozenMapMatcher(const karto::OccupancyGrid & grid)
+: lidar_(grid) {}
+
+FrozenMapMatcher::FrozenMapMatcher(const karto::PointVectorDouble & lidar_hits,
+  const karto::PointVectorDouble & lane_hits, double resolution)
+: lidar_(field_from_hits(lidar_hits, resolution)), lanes_(field_from_hits(lane_hits, resolution)) {}
+
+double FrozenMapMatcher::response(const Pose2 & pose, const karto::PointVectorDouble & points,
+  const karto::PointVectorDouble & lanes) const
+{
+  // 센서별 평균 점수를 합친다. 빔 수가 많은 LiDAR가 차선을 압도하지 않게 가중치를 제한한다.
+  const double lidar_weight = std::min<std::size_t>(points.size(), 32);
+  const double lane_weight = lanes_ ? std::min<std::size_t>(lanes.size(), 32) : 0;
+  double sum = 0;
+  if (lidar_weight > 0) {
+    sum += lidar_weight * lidar_.response(pose, points);
+  }
+  if (lane_weight > 0) {
+    sum += lane_weight * lanes_->response(pose, lanes);
+  }
+  return sum / std::max(1.0, lidar_weight + lane_weight);
+}
+
 Match FrozenMapMatcher::track(
   const Pose2 & predicted, const karto::PointVectorDouble & points,
-  double translation, double heading, const OdomPrior & prior) const
+  double translation, double heading, const OdomPrior & prior,
+  const karto::PointVectorDouble & lanes) const
 {
-  Match best{predicted, response(predicted, points)};
+  Match best{predicted, response(predicted, points, lanes)};
   double objective = best.response;
   const double c = std::cos(predicted.GetHeading());
   const double s = std::sin(predicted.GetHeading());
@@ -112,7 +153,7 @@ Match FrozenMapMatcher::track(
       const double lateral = (-s * x + c * y) / prior.lateral_stddev;
       const double yaw = karto::math::NormalizeAngle(pose.GetHeading() - predicted.GetHeading()) /
         prior.yaw_stddev;
-      const double score = response(pose, points);
+      const double score = response(pose, points, lanes);
       const double value = score - 0.012 * (forward * forward + lateral * lateral + yaw * yaw);
       if (value > objective) {
         best = {pose, score};
@@ -127,12 +168,13 @@ Match FrozenMapMatcher::track(
 
 std::optional<Match> FrozenMapMatcher::recover(
   const Pose2 & predicted, const karto::PointVectorDouble & points,
-  double translation, double heading, double min_response) const
+  double translation, double heading, double min_response,
+  const karto::PointVectorDouble & lanes) const
 {
   std::vector<Match> coarse;
   visit_grid(predicted, translation, heading, 0.18, 0.060, [&](const Pose2 & pose) {
     if (within(pose, predicted, translation, heading)) {
-      coarse.push_back({pose, response(pose, points)});
+      coarse.push_back({pose, response(pose, points, lanes)});
     }
   });
   std::sort(coarse.begin(), coarse.end(), [](const Match & a, const Match & b) {
@@ -152,7 +194,7 @@ std::optional<Match> FrozenMapMatcher::recover(
     Match peak = seed;
     const auto refine = [&](const Pose2 & pose) {
         if (within(pose, predicted, translation, heading)) {
-          const double score = response(pose, points);
+          const double score = response(pose, points, lanes);
           if (score > peak.response) {
             peak = {pose, score};
           }
@@ -170,7 +212,7 @@ std::optional<Match> FrozenMapMatcher::recover(
       return a.response < b.response;
     });
   if (best == peaks.end() || best->response < min_response ||
-    best->response < response(predicted, points) + 0.08)
+    best->response < response(predicted, points, lanes) + 0.08)
   {
     return std::nullopt;
   }

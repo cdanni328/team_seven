@@ -60,4 +60,43 @@ TEST(Localization, RejectsTwoCompetingCorners)
   const track_slam::FrozenMapMatcher matcher(grid);
   EXPECT_FALSE(matcher.recover({4.25, 2.95, 0.10}, points, 2.5, 0.42, 0.72));
 }
+TEST(Localization, MatchesEachSensorOnlyAgainstItsOwnLayer)
+{
+  PointVectorDouble lidar, lanes;
+  for (int i = 0; i < 36; ++i) {
+    lidar.emplace_back(0.05 * i, 1.0);
+    lanes.emplace_back(0.05 * i, -1.0);
+  }
+  const track_slam::FrozenMapMatcher matcher(lidar, lanes, 0.05);
+  EXPECT_GT(matcher.track({}, lidar, 0.26, 0.22, {}, lanes).response, 0.95);
+  EXPECT_LT(matcher.track({}, lanes, 0.26, 0.22, {}, lidar).response, 0.05);
+  EXPECT_GT(matcher.track({}, {}, 0.26, 0.22, {}, lanes).response, 0.95);
+  EXPECT_GT(matcher.track({}, lidar, 0.26, 0.22, {}).response, 0.95);
+  EXPECT_FALSE(matcher.recover({}, lanes, 0.5, 0.42, 0.72, lidar));
+}
+
+TEST(Localization, RecoversUsingLaneLayerWhenLidarIsAmbiguous)
+{
+  PointVectorDouble lidar, lanes, lidar_map, lane_map;
+  for (int i = 0; i < 30; ++i) {
+    lidar.emplace_back(i * 0.05, 0.5);
+    lidar.emplace_back(0.0, 0.5 + i * 0.05);
+    lanes.emplace_back(i * 0.05, -0.8);
+  }
+  // 두 곳의 LiDAR 모서리는 같지만 차선은 두 번째 위치에만 있다.
+  for (const auto & p : lidar) {
+    lidar_map.push_back(p);
+    lidar_map.emplace_back(p.GetX() + 3.5, p.GetY());
+  }
+  for (const auto & p : lanes) {
+    lane_map.emplace_back(p.GetX() + 3.5, p.GetY());
+  }
+  const track_slam::FrozenMapMatcher matcher(lidar_map, lane_map, 0.05);
+  const Pose2 prediction(1.7, -0.2, 0.10);
+  EXPECT_FALSE(matcher.recover(prediction, lidar, 2.5, 0.42, 0.72));
+  const auto recovered = matcher.recover(prediction, lidar, 2.5, 0.42, 0.72, lanes);
+  ASSERT_TRUE(recovered);
+  EXPECT_NEAR(recovered->pose.GetX(), 3.5, 0.05);
+  EXPECT_NEAR(recovered->pose.GetY(), 0.0, 0.05);
+}
 }  // namespace

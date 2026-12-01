@@ -5,6 +5,33 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
 [docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
+## 수동 사전 매핑과 첫 바퀴부터 MAP 추종
+
+차량 워크스페이스를 빌드하고 `install/setup.bash`(zsh에서는 `install/setup.zsh`)를 불러온 뒤 사용한다.
+
+1. 출발선에 차량을 주행 방향으로 놓고 매핑을 실행한다.
+
+   ```bash
+   ros2 launch course_bringup race_launch.py profile:=mapping course_file:="$HOME/.ros/courses/track.zip" use_rviz:=true
+   ```
+
+2. 조이스틱 MANUAL로 한 바퀴를 돌고 같은 방향으로 출발선을 통과한다. 출발선 폐합이 승인되면 `track.map.zip`에 지도와 센서별 정합점을 저장한다. SLSQP 경로 검증까지 성공하면 `최적 경로·목표 속도 저장 완료`와 파일 경로가 출력된다. 그 로그를 확인한 뒤 매핑 실행을 종료한다. 지도만 저장되고 최적화가 실패하면 기존 주행 파일은 마지막으로 성공한 코스다.
+3. 다음 실행에서는 차량을 매핑을 시작했던 위치와 방향에 놓는다.
+
+   ```bash
+   ros2 launch course_bringup race_launch.py profile:=premapped course_file:="$HOME/.ros/courses/track.zip" use_rviz:=true
+   ```
+
+   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서 추종 조건이 충족되면 첫 바퀴부터 `/source=repeat`로 MAP 조향과 웨이포인트 속도를 사용한다. 이후 관측이나 추종 조건이 깨지면 기존 반응형 복귀 규칙이 적용된다.
+
+`track.zip`에는 `map.pgm`, `map.yaml`, 정합 레이어와 보정 궤적을 담은 `track-v1.cdr`, 미터 단위 좌표와 m/s 단위 목표 속도를 담은 `waypoints.csv`가 들어 있다. `profile:=repeat`는 주행 중 첫 바퀴에서 학습하는 기존 방식이다. 시뮬레이터에서는 다음 두 명령을 순서대로 사용한다. 첫 실행에서는 같은 ROS 도메인과 `ROS_LOCALHOST_ONLY=1`인 조작 노드가 `/teleop`에 `AckermannDriveStamped`를 발행해야 차량이 움직인다. 시뮬레이션용 코스는 별도 파일에 저장한다.
+
+```bash
+ros2 launch course_sim sim_launch.py profile:=mapping course_file:="$HOME/.ros/courses/sim.zip"
+# 수동 한 바퀴와 저장 완료 후 첫 실행을 종료한다.
+ros2 launch course_sim sim_launch.py profile:=premapped course_file:="$HOME/.ros/courses/sim.zip"
+```
+
 ## 차량 센서
 
 | 센서 | 모델 | 연결 | 드라이버 | topic |

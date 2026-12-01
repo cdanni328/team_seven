@@ -31,7 +31,9 @@ def generate_launch_description():
     lc = LaunchConfiguration
     return LaunchDescription([
         SetEnvironmentVariable('ROS_LOCALHOST_ONLY', '1'),
-        DeclareLaunchArgument('profile', default_value='repeat', description='safe / repeat / fast'),
+        DeclareLaunchArgument('course_file', default_value='~/.ros/courses/track.zip',
+                              description='mapping 저장 / premapped 로드 코스 파일'),
+        DeclareLaunchArgument('profile', default_value='repeat', description='safe / repeat / fast / mapping / premapped'),
         DeclareLaunchArgument('use_rviz', default_value='true'),
         DeclareLaunchArgument('use_autonomy', default_value='true',
                               description='false면 자율주행 스택을 띄우지 않음 (다른 터미널에서 autonomy_launch.py)'),
@@ -51,11 +53,12 @@ def generate_launch_description():
         GroupAction(scoped=True, condition=IfCondition(lc('use_autonomy')), actions=[
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(bringup_share, 'launch', 'autonomy_launch.py')),
-                launch_arguments={'profile': lc('profile'), 'require_joystick': 'false',
+                launch_arguments={'profile': lc('profile'), 'course_file': lc('course_file'), 'require_joystick': 'false',
                                   'use_rviz': 'false'}.items()),
         ]),
         Node(package='course_sim', executable='course_sim_node', name='course_sim', output='screen',
              parameters=[{
+                 'profile': lc('profile'),
                  'wait_for_pose': ParameterValue(lc('wait_for_pose'), value_type=bool),
                  'pipe_gap': ParameterValue(lc('pipe_gap'), value_type=float),
                  'cam_start': ParameterValue(lc('cam_start'), value_type=float),
