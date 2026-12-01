@@ -14,6 +14,5 @@ __pycache__/
 # LibreOffice 잠금 파일
 .~lock.*#
 
-# 매핑 결과 지도·코스 (maps/README.md만 추적)
-maps/*
-!maps/README.md
+# 시뮬레이터 시험 지도·코스는 올리지 않음 (실차 maps/track.* 는 추적)
+maps/sim.*
