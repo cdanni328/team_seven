@@ -1,4 +1,9 @@
 # 수동 매핑. ackermann_mux의 /teleop으로만 움직이고 /drive는 정지 상태다.
+# 연속 매핑(slam_toolbox mapping처럼): 바퀴 수와 상관없이 루프를 계속 닫으며 지도를 갱신한다.
+# LiDAR 벽과 카메라 차선을 센서별 레이어로 함께 쌓는다(separate_sensor_layers).
+# 지도는 track_slam이 snapshot_interval마다 내보내고 lap_planner가 maps/track.map.zip에 덮어쓴다.
+# 끝내기 전 즉시 저장: ros2 service call /track_slam/save_map std_srvs/srv/Trigger
+# 경로는 매핑이 끝난 뒤 따로 만든다: ros2 run lap_planner build_course
 mode_manager:
   ros__parameters:
     use_repeat: false
@@ -7,10 +12,12 @@ track_slam:
   ros__parameters:
     separate_sensor_layers: true
     course_mode: mapping
+    continuous_mapping: true
+    snapshot_interval: 10.0
 lap_planner:
   ros__parameters:
     course_mode: mapping
     enable_repeat: false
-    map_wait: 15.0
-    opt_timeout: 60.0
+    auto_build: false
+    opt_timeout: 60.0           # build_course도 이 값을 쓴다 (Jetson에서 실제 지도 최적화는 수 초 이상)
     v_cap: 7.0

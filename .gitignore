@@ -13,3 +13,7 @@ __pycache__/
 
 # LibreOffice 잠금 파일
 .~lock.*#
+
+# 매핑 결과 지도·코스 (maps/README.md만 추적)
+maps/*
+!maps/README.md

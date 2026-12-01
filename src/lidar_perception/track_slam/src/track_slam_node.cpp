@@ -12,6 +12,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -26,6 +27,7 @@
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/int32.hpp>
+#include <std_srvs/srv/trigger.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2/utils.h>
@@ -143,6 +145,14 @@ public:
     closure_max_translation_ = declare_parameter("closure_max_translation", 0.50);
     closure_max_heading_ = declare_parameter("closure_max_heading", 0.26);
     closure_min_response_ = declare_parameter("closure_min_response", 0.42);
+    // 연속 매핑 (slam_toolbox mapping처럼): 바퀴 수와 상관없이 Karto 루프 닫기를 계속 돌려 지도를 갱신하고
+    // 고정(freeze)하지 않는다. course_mode=mapping일 때만 쓴다. 지도는 snapshot_interval마다, 또는
+    // /track_slam/save_map 서비스로 /track_slam/course_snapshot에 내보내 lap_planner가 저장한다.
+    continuous_ = declare_parameter("continuous_mapping", false);
+    snapshot_interval_ = declare_parameter("snapshot_interval", 10.0);
+    loop_search_distance_ = declare_parameter("loop_search_maximum_distance", 3.0);
+    loop_min_response_coarse_ = declare_parameter("loop_match_minimum_response_coarse", 0.35);
+    loop_min_response_fine_ = declare_parameter("loop_match_minimum_response_fine", 0.45);
     localization_max_translation_ = declare_parameter("localization_max_translation", 0.26);
     localization_max_heading_ = declare_parameter("localization_max_heading", 0.22);
     localization_min_response_ = declare_parameter("localization_min_response", 0.60);
@@ -184,6 +194,9 @@ public:
     valid_pub_ = create_publisher<std_msgs::msg::Bool>("/track_slam/localization_ok", 10);
     lap_sub_ = create_subscription<std_msgs::msg::Int32>(
       "/lap", 10, [this](std_msgs::msg::Int32::ConstSharedPtr lap) {
+        if (continuous_) {
+          return;   // 연속 매핑은 바퀴 수로 폐합·고정하지 않는다
+        }
         if (lap->data == 1 && !closure_deadline_ && !frozen_) {
           closure_deadline_ = now() + rclcpp::Duration::from_seconds(closure_wait_);
           // 수동 운전자가 선을 지나 멈춰도 마지막 키프레임으로 폐합할 수 있다.
@@ -197,8 +210,16 @@ public:
       });
     separate_layers_ = declare_parameter("separate_sensor_layers", false);
     const auto course_mode = declare_parameter("course_mode", std::string("online"));
+    if (continuous_ && course_mode != "mapping") {
+      RCLCPP_WARN(get_logger(), "continuous_mapping은 course_mode=mapping에서만 쓴다. 끔");
+      continuous_ = false;
+      mapper_.setParamDoLoopClosing(false);
+      mapper_.SetScanSolver(nullptr);
+    }
     if (course_mode == "mapping") {
       course_pub_ = create_publisher<Course>("/track_slam/course_snapshot", latched);
+      // 폐합이 검증되지 않은 초안 지도. lap_planner는 저장만 하고 경로를 만들지 않는다.
+      draft_pub_ = create_publisher<Course>("/track_slam/course_draft", latched);
     } else if (course_mode == "saved") {
       course_sub_ = create_subscription<Course>("/track_slam/course_snapshot", latched,
         [this](Course::ConstSharedPtr course) {restore(*course);});
@@ -235,6 +256,30 @@ public:
       });
     transform_timer_ = create_wall_timer(
       std::chrono::milliseconds(20), [this]() {publish_transform();});
+    if (continuous_) {
+      loop_pub_ = create_publisher<std_msgs::msg::Int32>("/track_slam/loop_closures", latched);
+      std_msgs::msg::Int32 zero;
+      zero.data = 0;
+      loop_pub_->publish(zero);   // 연속 매핑 중임을 lap_planner에 알린다 (아직 루프 없음)
+      snapshot_timer_ = create_wall_timer(
+        std::chrono::duration<double>(snapshot_interval_), [this]() {publish_snapshot("자동");});
+      save_srv_ = create_service<std_srvs::srv::Trigger>("/track_slam/save_map",
+        [this](const std_srvs::srv::Trigger::Request::SharedPtr,
+        std_srvs::srv::Trigger::Response::SharedPtr res) {
+          res->success = publish_snapshot("요청");
+          res->message = res->success ?
+          "지도 스냅숏을 보냈다 (lap_planner가 저장)" : "아직 키프레임이 없다";
+        });
+      RCLCPP_INFO(get_logger(),
+        "연속 매핑: Karto 루프 닫기 켬 (탐색 %.1f m, 응답 %.2f/%.2f), %.0f s마다 자동 저장, "
+        "즉시 저장: ros2 service call /track_slam/save_map std_srvs/srv/Trigger",
+        loop_search_distance_, loop_min_response_coarse_, loop_min_response_fine_, snapshot_interval_);
+    }
+  }
+
+  ~TrackSlam() override
+  {
+    mapper_.SetScanSolver(nullptr);   // solver_가 mapper_보다 먼저 소멸하므로 연결을 끊는다
   }
 
 private:
@@ -269,7 +314,15 @@ private:
   void configure_mapper(double min_distance, double min_heading)
   {
     mapper_.setParamUseScanMatching(true);
-    mapper_.setParamDoLoopClosing(false);
+    mapper_.setParamDoLoopClosing(continuous_);
+    if (continuous_) {
+      // slam_toolbox 기본값 기준. 이 차량 트랙은 좁아서 루프 탐색 거리를 3 m로 둔다.
+      mapper_.setParamLoopSearchMaximumDistance(loop_search_distance_);
+      mapper_.setParamLoopMatchMaximumVarianceCoarse(3.0);
+      mapper_.setParamLoopMatchMinimumResponseCoarse(loop_min_response_coarse_);
+      mapper_.setParamLoopMatchMinimumResponseFine(loop_min_response_fine_);
+      mapper_.SetScanSolver(&solver_);
+    }
     mapper_.setParamUseScanBarycenter(true);
     mapper_.setParamMinimumTravelDistance(min_distance);
     mapper_.setParamMinimumTravelHeading(min_heading);
@@ -484,7 +537,16 @@ private:
     std::unique_ptr<LocalizedRangeScan> scan, const Pose2 & odom, const rclcpp::Time & stamp,
     SensorHits hits)
   {
+    const auto computes_before = solver_.compute_count();
     if (mapper_.Process(scan.get())) {
+      if (continuous_ && solver_.compute_count() != computes_before) {
+        ++loop_closures_;
+        RCLCPP_INFO(get_logger(), "루프 닫힘 #%d: 키프레임 %zu개, 제약 %zu개 → 전체 자세 그래프 재최적화",
+          loop_closures_, keyframes_.size() + 1, solver_.constraint_count());
+        std_msgs::msg::Int32 n;
+        n.data = loop_closures_;
+        loop_pub_->publish(n);
+      }
       if (!keyframes_.empty()) {
         odom_distance_ += distance(keyframes_.back()->GetOdometricPose(), odom);
       }
@@ -646,7 +708,7 @@ private:
     valid_pub_->publish(msg);
   }
 
-  bool publish_map(const rclcpp::Time & stamp)
+  bool publish_map(const rclcpp::Time & stamp, bool build_snapshot = false)
   {
     const auto grid = std::unique_ptr<karto::OccupancyGrid>(
       karto::OccupancyGrid::CreateFromScans(keyframes_, resolution_, 2, 0.10));
@@ -657,7 +719,7 @@ private:
     for (std::size_t i = 0; i < keyframe_hits_.size(); ++i) {
       const auto pose = keyframes_[i]->GetCorrectedPose();
       append_transformed(map.lanes, keyframe_hits_[i].lanes, pose);
-      if (frozen_ && separate_layers_) {
+      if ((frozen_ || build_snapshot) && separate_layers_) {
         append_transformed(map.lidar, keyframe_hits_[i].lidar, pose);
       }
     }
@@ -713,7 +775,7 @@ private:
           cell == karto::GridStates_Occupied ? 100 : cell == karto::GridStates_Free ? 0 : -1);
       }
     }
-    if (frozen_ && course_pub_) {
+    if ((frozen_ || build_snapshot) && course_pub_) {
       snapshot_ = std::make_unique<Course>();
       snapshot_->grid = msg;
       snapshot_->lane_cells = lanes;
@@ -725,17 +787,8 @@ private:
     return true;
   }
 
-  void freeze(const rclcpp::Time & stamp, bool closed)
+  nav_msgs::msg::Path make_reference(const rclcpp::Time & stamp) const
   {
-    frozen_ = true;
-    if (!publish_map(stamp)) {
-      RCLCPP_ERROR(get_logger(), "Failed to publish a frozen map");
-      return;
-    }
-    if (!closed) {
-      RCLCPP_WARN(get_logger(), "No validated first-lap loop; frozen draft for reactive driving");
-      return;
-    }
     nav_msgs::msg::Path reference;
     reference.header.stamp = stamp;
     reference.header.frame_id = map_frame_;
@@ -748,6 +801,43 @@ private:
       p.pose.position.y = pose.GetY();
       p.pose.orientation = quaternion(pose.GetHeading());
       reference.poses.push_back(p);
+    }
+    return reference;
+  }
+
+  // 연속 매핑: 현재 (루프 닫기로 보정된) 키프레임으로 지도·센서 레이어·궤적 스냅숏을 내보낸다.
+  bool publish_snapshot(const char * why)
+  {
+    if (!continuous_ || frozen_ || keyframes_.empty() || !course_pub_) {
+      return false;
+    }
+    const auto stamp = now();
+    if (!publish_map(stamp, true) || !snapshot_) {
+      return false;
+    }
+    snapshot_->reference = make_reference(stamp);
+    course_pub_->publish(std::move(snapshot_));
+    RCLCPP_INFO(get_logger(), "지도 스냅숏 (%s): 키프레임 %zu개, 루프 닫힘 %d회",
+      why, keyframes_.size(), loop_closures_);
+    return true;
+  }
+
+  void freeze(const rclcpp::Time & stamp, bool closed)
+  {
+    frozen_ = true;
+    if (!publish_map(stamp)) {
+      RCLCPP_ERROR(get_logger(), "Failed to publish a frozen map");
+      return;
+    }
+    const auto reference = make_reference(stamp);
+    if (!closed) {
+      RCLCPP_WARN(get_logger(), "No validated first-lap loop; frozen draft for reactive driving");
+      if (snapshot_ && draft_pub_) {
+        snapshot_->reference = reference;
+        draft_pub_->publish(std::move(snapshot_));
+        RCLCPP_WARN(get_logger(), "Draft map published for saving (%zu keyframes)", keyframes_.size());
+      }
+      return;
     }
     reference_pub_->publish(reference);
     if (snapshot_) {
@@ -804,6 +894,17 @@ private:
   std::unique_ptr<Course> snapshot_;
   std::optional<Pose2> start_seed_;
   rclcpp::Publisher<Course>::SharedPtr course_pub_;
+  rclcpp::Publisher<Course>::SharedPtr draft_pub_;
+  rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr loop_pub_;
+  rclcpp::TimerBase::SharedPtr snapshot_timer_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr save_srv_;
+  CeresScanSolver solver_;
+  bool continuous_ = false;
+  double snapshot_interval_ = 10.0;
+  double loop_search_distance_ = 3.0;
+  double loop_min_response_coarse_ = 0.35;
+  double loop_min_response_fine_ = 0.45;
+  int loop_closures_ = 0;
   rclcpp::Subscription<Course>::SharedPtr course_sub_;
   double angle_increment_ = 0.0;
   double angle_min_ = 0.0;

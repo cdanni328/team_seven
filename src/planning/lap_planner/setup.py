@@ -20,5 +20,8 @@ setup(
     description='첫 바퀴 학습, SLSQP 경로 최적화, 이후 MAP 조향 반복 주행',
     license='Apache-2.0',
     tests_require=['pytest'],
-    entry_points={'console_scripts': ['lap_planner_node = lap_planner.node:main']},
+    entry_points={'console_scripts': [
+        'lap_planner_node = lap_planner.node:main',
+        'build_course = lap_planner.build_course:main',
+    ]},
 )

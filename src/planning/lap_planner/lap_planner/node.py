@@ -27,8 +27,9 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Int32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
-from lap_planner.build import BuildError, BuildParams, build_repeat_path
+from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
+from lap_planner.course_archive import map_file_for, save_course
 from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
@@ -66,6 +67,11 @@ class LapPlanner(Node):
         f = lambda n, v: float(dp(n, float(v)).value)  # noqa: E731
         self.enable_repeat = bool(dp('enable_repeat', False).value)
         self.course_mode = str(dp('course_mode', 'online').value)
+        # false면 1바퀴를 돌아도 경로를 자동으로 만들지 않는다 (연속 매핑: 지도만 저장하고 build_course로 만든다)
+        self.auto_build = bool(dp('auto_build', True).value)
+        self.save_lock = threading.Lock()     # 자동·요청 저장이 겹쳐도 한 번에 하나씩 (늦게 끝난 옛 지도가 덮어쓰지 않게)
+        self.save_seq = 0
+        self.loop_closures = None
         self.course_file = os.path.expanduser(str(dp('course_file', '~/.ros/courses/track.zip').value))
         self.snapshot = None
         self.map_frame = str(dp('map_frame', 'map').value)
@@ -76,13 +82,7 @@ class LapPlanner(Node):
         self.map_wait = f('map_wait', 2.5)
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
-        self.bp = BuildParams(
-            seam_len=f('seam_len', 1.5), opt_ds=f('opt_ds', 0.2),
-            car_half_width=f('car_half_width', 0.15), safety_margin=f('safety_margin', 0.10),
-            wheelbase=f('wheelbase', 0.33), max_steer=f('max_steer', 0.4),
-            max_corridor=f('max_corridor', 1.5), w_dev=f('w_dev', 0.001), opt_timeout=f('opt_timeout', 3.0),
-            v_cap=f('v_cap', 1.5), a_lat=f('a_lat', 3.0), a_acc=f('a_acc', 2.0), a_dec=f('a_dec', 3.0),
-            v_min_repeat=f('v_min_repeat', 0.8))
+        self.bp = build_params_from(f)
         self.tp = TrackerParams(
             wheelbase=self.bp.wheelbase, max_steer=self.bp.max_steer, predict_t=f('predict_t', 0.1),
             q_l1=f('q_l1', 0.5), m_l1=f('m_l1', 0.3), l1_min=f('l1_min', 0.5), l1_max=f('l1_max', 2.0),
@@ -147,6 +147,13 @@ class LapPlanner(Node):
             if self.course_mode == 'mapping':
                 self.create_subscription(FrozenCourse, '/track_slam/course_snapshot',
                                          self.on_snapshot, latched)
+                # 폐합이 검증되지 않은 초안: 지도만 저장하고 경로는 만들지 않는다 (나중에 build_course로 시도)
+                self.create_subscription(FrozenCourse, '/track_slam/course_draft',
+                                         self.on_draft, latched)
+                self.create_subscription(Int32, '/track_slam/loop_closures',
+                                         lambda m: setattr(self, 'loop_closures', int(m.data)), latched)
+                self.get_logger().info(f'매핑: 지도는 {map_file_for(self.course_file)}, '
+                                       f'경로까지 성공하면 {self.course_file}에 저장')
             else:
                 from lap_planner.course_archive import load_course
                 if not self.enable_repeat:
@@ -189,6 +196,50 @@ class LapPlanner(Node):
 
     def on_snapshot(self, msg):
         self.snapshot = msg
+        # 연속 매핑에서는 루프가 한 번이라도 닫혔는지로 폐합 여부를 기록한다
+        closed = True if self.loop_closures is None else self.loop_closures > 0
+        self.save_map_async(msg, closed=closed)
+
+    def on_draft(self, msg):
+        self.save_map_async(msg, closed=False)
+
+    def save_map_async(self, course, closed):
+        """확정(또는 초안) 지도를 경로 생성과 별개로 바로 저장한다. 경로 생성이 실패·시간 초과여도 지도는 남는다."""
+        p0 = self.recorder.p0
+        if p0 is None and course.reference.poses:
+            p0 = (course.reference.poses[0].pose.position.x, course.reference.poses[0].pose.position.y)
+        meta = {
+            'closed': bool(closed),
+            'start_xy': [float(p0[0]), float(p0[1])] if p0 is not None else None,
+            'min_lap_length': float(self.recorder.min_lap_length),
+            'saved_at': datetime.datetime.now().isoformat(timespec='seconds'),
+            'keyframes': len(course.reference.poses),
+        }
+        if self.loop_closures is not None:
+            meta['loop_closures'] = int(self.loop_closures)
+        map_file = map_file_for(self.course_file)
+        self.save_seq += 1
+        seq = self.save_seq
+
+        def work():
+            try:
+                with self.save_lock:
+                    if seq != self.save_seq:      # 기다리는 동안 더 새 지도가 들어왔으면 그것만 저장
+                        return
+                    save_course(map_file, course, meta=meta)
+                if self.loop_closures is not None:      # 연속 매핑 자동·요청 저장
+                    self.get_logger().info(
+                        f'지도 저장: {map_file} (키프레임 {meta["keyframes"]}개, 루프 닫힘 {self.loop_closures}회)')
+                elif closed:
+                    self.get_logger().info(f'확정 지도 저장 완료: {map_file}')
+                else:
+                    self.get_logger().warn(
+                        f'출발선 폐합이 검증되지 않아 초안 지도만 저장: {map_file}. 주행 경로는 자동으로 만들지 않는다 '
+                        f'(시도: ros2 run lap_planner build_course --map {map_file})')
+            except Exception as e:  # noqa: BLE001 - 저장 실패가 주행·매핑을 멈추지 않게
+                self.get_logger().error(f'지도 저장 실패 ({map_file}): {e}')
+
+        threading.Thread(target=work, daemon=True).start()
 
     def install_tracker(self, path, speeds, grid):
         self.tracker = PathTracker(path, speeds, self.tp,
@@ -254,11 +305,6 @@ class LapPlanner(Node):
         def work():
             res, err = None, ''
             try:
-                if snapshot is not None:
-                    from lap_planner.course_archive import save_course
-                    map_file = os.path.splitext(self.course_file)[0] + '.map.zip'
-                    save_course(map_file, snapshot)
-                    self.get_logger().info(f'확정 지도 저장 완료: {map_file}')
                 if lap_graph is None:
                     raise BuildError('확정 지도에서 닫힌 첫 바퀴 경로를 찾지 못함')
                 grid = GridMap.from_msg(map_msg)
@@ -266,8 +312,12 @@ class LapPlanner(Node):
                                         start_xy=graph_points[0] if snapshot is not None else None)
                 if snapshot is not None:
                     if res.info['used_reference']:
-                        raise BuildError('최적화 실패로 지도만 저장했습니다')
-                    save_course(self.course_file, snapshot, res)
+                        raise BuildError('최적화 실패로 지도만 저장했습니다 '
+                                         f'(나중에: ros2 run lap_planner build_course --map {map_file_for(self.course_file)})')
+                    save_course(self.course_file, snapshot, res, meta={
+                        'closed': True, 'start_xy': [float(p0[0]), float(p0[1])],
+                        'min_lap_length': float(self.recorder.min_lap_length),
+                        'saved_at': datetime.datetime.now().isoformat(timespec='seconds'), 'built_by': 'lap_planner_node'})
                     self.get_logger().info(f'최적 경로·목표 속도 저장 완료: {self.course_file}')
                 out = (True, res)
             except BuildError as e:
@@ -357,7 +407,7 @@ class LapPlanner(Node):
                     self.get_logger().info(
                         f'🏁 {self.recorder.laps}바퀴 완료 (누적 {self.recorder.total_dist:.1f} m)')
                     self.pub_lap.publish(Int32(data=self.recorder.laps))
-                    if self.fsm.lap_completed(self.recorder.laps):
+                    if self.auto_build and self.fsm.lap_completed(self.recorder.laps):
                         self.build_req_t = now
                         self.log_state()
 
@@ -371,7 +421,9 @@ class LapPlanner(Node):
                              self.snapshot.grid.header.stamp == self.map_msg.header.stamp))):
                     self.start_build()
                 elif now - self.build_req_t >= self.map_wait:
-                    self.get_logger().warn('확정 지도·경로 대기 시간 초과')
+                    hint = (f' (지도가 저장됐으면 나중에: ros2 run lap_planner build_course '
+                            f'--map {map_file_for(self.course_file)})' if self.course_mode == 'mapping' else '')
+                    self.get_logger().warn('확정 지도·경로 대기 시간 초과' + hint)
                     self.fsm.build_finished(False)
                     self.log_state()
             elif not self.build_thread.is_alive():

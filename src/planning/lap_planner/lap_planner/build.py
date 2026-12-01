@@ -52,6 +52,19 @@ class BuildParams:
         return self.car_half_width + self.safety_margin
 
 
+# lap_planner_node와 build_course가 같은 ROS 파라미터 이름·기본값으로 BuildParams를 만들게 한다.
+BUILD_PARAM_DEFAULTS = {
+    'seam_len': 1.5, 'opt_ds': 0.2, 'car_half_width': 0.15, 'safety_margin': 0.10,
+    'wheelbase': 0.33, 'max_steer': 0.4, 'max_corridor': 1.5, 'w_dev': 0.001, 'opt_timeout': 3.0,
+    'v_cap': 1.5, 'a_lat': 3.0, 'a_acc': 2.0, 'a_dec': 3.0, 'v_min_repeat': 0.8,
+}
+
+
+def build_params_from(get):
+    """get(name, default) -> float 로 ROS 파라미터를 읽어 BuildParams를 만든다."""
+    return BuildParams(**{k: float(get(k, v)) for k, v in BUILD_PARAM_DEFAULTS.items()})
+
+
 class BuildResult:
     def __init__(self, path, speeds, kappa, info, grid=None):
         self.path = path            # (M,2) 닫힌 경로, path_ds 간격

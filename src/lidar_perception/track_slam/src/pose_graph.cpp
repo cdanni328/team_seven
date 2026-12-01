@@ -46,8 +46,8 @@ struct RelativePose
   }
 };
 
-bool add_constraint(
-  ceres::Problem & problem, Pose & from, Pose & to, karto::LinkInfo & link)
+// 링크 공분산 → 정보 행렬 제곱근(가중치). 값이 이상하면 false.
+bool link_weight(karto::LinkInfo & link, Pose & measured, Eigen::Matrix3d & weight)
 {
   Eigen::Matrix3d cov;
   for (int row = 0; row < 3; ++row) {
@@ -55,7 +55,7 @@ bool add_constraint(
       cov(row, col) = link.GetCovariance()(row, col);
     }
   }
-  const auto measured = values(link.GetPoseDifference());
+  measured = values(link.GetPoseDifference());
   if (!cov.allFinite() ||
     !std::all_of(measured.begin(), measured.end(), [](double x) {return std::isfinite(x);}))
   {
@@ -67,7 +67,18 @@ bool add_constraint(
   }
   const Eigen::Vector3d inverse_sigma = eig.eigenvalues().cwiseMax(1e-4).cwiseMin(0.25)
     .cwiseSqrt().cwiseInverse();
-  const auto weight = (inverse_sigma.asDiagonal() * eig.eigenvectors().transpose()).eval();
+  weight = (inverse_sigma.asDiagonal() * eig.eigenvectors().transpose()).eval();
+  return true;
+}
+
+bool add_constraint(
+  ceres::Problem & problem, Pose & from, Pose & to, karto::LinkInfo & link)
+{
+  Pose measured;
+  Eigen::Matrix3d weight;
+  if (!link_weight(link, measured, weight)) {
+    return false;
+  }
   auto * cost = new ceres::AutoDiffCostFunction<RelativePose, 3, 3, 3>(
     new RelativePose{measured, weight});
   problem.AddResidualBlock(cost, new ceres::HuberLoss(2.0), from.data(), to.data());
@@ -154,4 +165,86 @@ std::optional<std::vector<karto::Pose2>> optimize_loop(
   }
   return corrected;
 }
+
+void CeresScanSolver::AddNode(karto::Vertex<karto::LocalizedRangeScan> * vertex)
+{
+  auto * scan = vertex->GetObject();
+  nodes_.emplace_back(scan->GetUniqueId(), scan);
+}
+
+void CeresScanSolver::RemoveNode(kt_int32s id)
+{
+  nodes_.erase(std::remove_if(nodes_.begin(), nodes_.end(),
+    [id](const auto & n) {return n.first == id;}), nodes_.end());
+}
+
+void CeresScanSolver::AddConstraint(karto::Edge<karto::LocalizedRangeScan> * edge)
+{
+  auto * link = dynamic_cast<karto::LinkInfo *>(edge->GetLabel());
+  if (!link) {
+    return;
+  }
+  Constraint c;
+  c.source = edge->GetSource()->GetObject()->GetUniqueId();
+  c.target = edge->GetTarget()->GetObject()->GetUniqueId();
+  if (link_weight(*link, c.measured, c.weight)) {
+    constraints_.push_back(c);
+  }
+}
+
+void CeresScanSolver::RemoveConstraint(kt_int32s source_id, kt_int32s target_id)
+{
+  constraints_.erase(std::remove_if(constraints_.begin(), constraints_.end(),
+    [&](const Constraint & c) {
+      return (c.source == source_id && c.target == target_id) ||
+      (c.source == target_id && c.target == source_id);
+    }), constraints_.end());
+}
+
+void CeresScanSolver::Compute()
+{
+  corrections_.clear();
+  if (nodes_.size() < 2) {
+    return;
+  }
+  std::vector<Pose> estimates;
+  estimates.reserve(nodes_.size());
+  std::unordered_map<kt_int32s, std::size_t> index;
+  for (const auto & [id, scan] : nodes_) {
+    index.emplace(id, estimates.size());
+    estimates.push_back(values(scan->GetCorrectedPose()));
+  }
+  ceres::Problem problem;
+  for (auto & estimate : estimates) {
+    problem.AddParameterBlock(estimate.data(), 3);
+  }
+  problem.SetParameterBlockConstant(estimates.front().data());   // 매핑 시작 위치 = map 원점
+  for (const auto & c : constraints_) {
+    const auto a = index.find(c.source);
+    const auto b = index.find(c.target);
+    if (a == index.end() || b == index.end()) {
+      continue;
+    }
+    auto * cost = new ceres::AutoDiffCostFunction<RelativePose, 3, 3, 3>(
+      new RelativePose{c.measured, c.weight});
+    problem.AddResidualBlock(cost, new ceres::HuberLoss(2.0),
+      estimates[a->second].data(), estimates[b->second].data());
+  }
+  ceres::Solver::Options options;
+  options.linear_solver_type = ceres::SPARSE_NORMAL_CHOLESKY;
+  options.max_num_iterations = 50;
+  options.num_threads = 2;
+  ceres::Solver::Summary summary;
+  ceres::Solve(options, &problem, &summary);
+  ++computes_;
+  if (!summary.IsSolutionUsable()) {
+    return;   // 보정 없음: Karto는 기존 위치를 유지한다
+  }
+  corrections_.reserve(estimates.size());
+  for (std::size_t i = 0; i < estimates.size(); ++i) {
+    corrections_.emplace_back(nodes_[i].first,
+      karto::Pose2(estimates[i][0], estimates[i][1], karto::math::NormalizeAngle(estimates[i][2])));
+  }
+}
+
 }  // namespace track_slam

@@ -12,24 +12,35 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 1. 출발선에 차량을 주행 방향으로 놓고 매핑을 실행한다.
 
    ```bash
-   ros2 launch course_bringup race_launch.py profile:=mapping course_file:="$HOME/.ros/courses/track.zip" use_rviz:=true
+   ros2 launch course_bringup race_launch.py profile:=mapping use_rviz:=true
    ```
 
-2. 조이스틱 MANUAL로 한 바퀴를 돌고 같은 방향으로 출발선을 통과한다. 출발선 폐합이 승인되면 `track.map.zip`에 지도와 센서별 정합점을 저장한다. SLSQP 경로 검증까지 성공하면 `최적 경로·목표 속도 저장 완료`와 파일 경로가 출력된다. 그 로그를 확인한 뒤 매핑 실행을 종료한다. 지도만 저장되고 최적화가 실패하면 기존 주행 파일은 마지막으로 성공한 코스다.
+2. 조이스틱 MANUAL로 트랙을 여러 바퀴 돈다(연속 매핑, slam_toolbox mapping과 같은 방식). 바퀴 수를 세지 않고 지도를 고정하지 않는다. 처음 왔던 곳으로 돌아오면 Karto 루프 닫기가 자세 그래프를 다시 최적화하고(`루프 닫힘 #N`), LiDAR 벽과 카메라 차선 레이어가 보정된 위치로 함께 갱신된다. 지도는 10초마다 `maps/track.map.zip`에 자동 저장된다(`지도 저장: … 루프 닫힘 N회`). 끝내기 전에 한 번 즉시 저장하고 매핑 실행을 종료한다.
+
+   ```bash
+   ros2 service call /track_slam/save_map std_srvs/srv/Trigger
+   ```
+
+   경로는 매핑이 끝난 뒤 저장된 지도로 만든다(차량 없이 가능):
+
+   ```bash
+   ros2 run lap_planner build_course                     # maps/track.map.zip → maps/track.zip + track.png(미리보기)
+   ros2 run lap_planner build_course --set v_cap=3.0     # 예: 목표 속도 상한을 바꿔서
+   ```
 3. 다음 실행에서는 차량을 매핑을 시작했던 위치와 방향에 놓는다.
 
    ```bash
-   ros2 launch course_bringup race_launch.py profile:=premapped course_file:="$HOME/.ros/courses/track.zip" use_rviz:=true
+   ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=true
    ```
 
    저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서 추종 조건이 충족되면 첫 바퀴부터 `/source=repeat`로 MAP 조향과 웨이포인트 속도를 사용한다. 이후 관측이나 추종 조건이 깨지면 기존 반응형 복귀 규칙이 적용된다.
 
-`track.zip`에는 `map.pgm`, `map.yaml`, 정합 레이어와 보정 궤적을 담은 `track-v1.cdr`, 미터 단위 좌표와 m/s 단위 목표 속도를 담은 `waypoints.csv`가 들어 있다. `profile:=repeat`는 주행 중 첫 바퀴에서 학습하는 기존 방식이다. 시뮬레이터에서는 다음 두 명령을 순서대로 사용한다. 첫 실행에서는 같은 ROS 도메인과 `ROS_LOCALHOST_ONLY=1`인 조작 노드가 `/teleop`에 `AckermannDriveStamped`를 발행해야 차량이 움직인다. 시뮬레이션용 코스는 별도 파일에 저장한다.
+코스 파일 기본 위치는 워크스페이스의 `maps/`다(`course_file:=`로 바꿀 수 있다, 자세한 내용은 [maps/README.md](maps/README.md)). `track.zip`에는 `map.pgm`, `map.yaml`, 정합 레이어와 보정 궤적을 담은 `track-v1.cdr`, 출발점·폐합 여부를 담은 `meta.yaml`, 미터 단위 좌표와 m/s 단위 목표 속도를 담은 `waypoints.csv`가 들어 있다. `profile:=repeat`는 주행 중 첫 바퀴에서 학습하는 기존 방식이다. 시뮬레이터에서는 다음 두 명령을 순서대로 사용한다. 첫 실행에서는 같은 ROS 도메인과 `ROS_LOCALHOST_ONLY=1`인 조작 노드가 `/teleop`에 `AckermannDriveStamped`를 발행해야 차량이 움직인다. 시뮬레이션용 코스는 별도 파일에 저장한다.
 
 ```bash
-ros2 launch course_sim sim_launch.py profile:=mapping course_file:="$HOME/.ros/courses/sim.zip"
+ros2 launch course_sim sim_launch.py profile:=mapping          # maps/sim.zip
 # 수동 한 바퀴와 저장 완료 후 첫 실행을 종료한다.
-ros2 launch course_sim sim_launch.py profile:=premapped course_file:="$HOME/.ros/courses/sim.zip"
+ros2 launch course_sim sim_launch.py profile:=premapped
 ```
 
 ## 차량 센서

@@ -17,11 +17,21 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 
 
+
+def workspace_maps_dir():
+    """코스·지도 저장 폴더: <워크스페이스>/maps. 설치 경로 <ws>/install/course_bringup/share/course_bringup 에서
+    네 단계 위가 워크스페이스다. 워크스페이스 구조가 아니면 ~/.ros/courses."""
+    ws = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.realpath(get_package_share_directory('course_bringup'))))))
+    if os.path.isdir(os.path.join(ws, 'src')):
+        return os.path.join(ws, 'maps')
+    return os.path.expanduser('~/.ros/courses')
+
 def generate_launch_description():
     share = get_package_share_directory('course_bringup')
     launch_dir = os.path.join(share, 'launch')
     return LaunchDescription([
-        DeclareLaunchArgument('course_file', default_value='~/.ros/courses/track.zip',
+        DeclareLaunchArgument('course_file', default_value=os.path.join(workspace_maps_dir(), 'track.zip'),
                               description='mapping 저장 / premapped 로드 코스 파일'),
         DeclareLaunchArgument('profile', default_value='safe',
                               description='safe / repeat / fast / mapping / premapped'),
