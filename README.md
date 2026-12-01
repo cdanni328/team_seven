@@ -220,6 +220,18 @@ VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는
 - `use_imu: true`. VESC가 `sensors/imu/raw`를 내지 않으면 `/odom`이 "Waiting for IMU message"에서
   멈추므로 `false`로 바꾼다.
 
+### 수동 주행 영상 기록
+
+Jetson에서 기존 차량 실행을 종료한 뒤 워크스페이스를 불러와 아래 명령을 실행한다. 녹화 실행의 mux는 조이스틱 명령만 받는다.
+
+```bash
+ros2 launch course_bringup manual_capture_launch.py
+```
+
+터미널에서 `/camera/image_raw/compressed`와 `/camera/meta` 구독 로그를 확인한 뒤 조이스틱을 **MANUAL**로 전환한다. 노란 차선이 보이는 밝은 구간과 어두운 구간을 한 번씩 지나고, 차량을 정지한 뒤 `Ctrl+C`로 기록을 마친다. 원본 프레임이 필요하거나 JPEG 토픽이 나오지 않으면 실행 인자에 `image_transport:=raw`를 추가한다.
+
+`~/rosbags/manual_camera_…/`에 카메라 설정과 `bag/`이 저장된다. `ros2 bag info <기록 폴더>/bag`에서 영상과 메타데이터의 메시지 수를 확인한다. 파라미터 조정에는 기록 폴더 전체를 사용한다. JPEG는 노출 비교에 쓰기 편하고, 원본은 차선 HSV 임계값을 정밀하게 조정할 때 유용하다.
+
 ## 3단계: 자율주행 (시연)
 
 ```bash
