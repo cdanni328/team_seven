@@ -9,11 +9,11 @@ lane_perception:
     process_width: 640         # 처리 해상도 가로 [px] (비율 유지). bev_homography.yaml과 같아야 함
     roi_top_ratio: 0.37        # 화면 위에서 이 비율 아래부터 사용. 2026-12-01 BEV 보정 기준 위쪽 경계 = 정면 약 3.0 m
                                # (화면 맨 아래 = 정면 약 0.65 m). 카메라 각도·crop·BEV를 바꾸면 시작 로그의 'ROI 위쪽 경계'로 다시 맞춘다
-    h_min: 18                  # OpenCV HSV, H 0~179. 주황 박스(H 5~17)를 거르려고 18 이상
+    h_min: 12                  # OpenCV HSV, H 0~179. 어두운 구간의 노란 테이프 포함
     h_max: 35
-    s_min: 80
+    s_min: 95
     s_max: 255
-    v_min: 80
+    v_min: 55                  # 실차 주행 영상의 그늘 구간에서 노란 테이프를 유지
     v_max: 255
     homography_file: config/bev_homography.yaml   # 상대 경로면 패키지 share 기준
     pixel_stride: 2            # 마스크 픽셀을 이 간격으로 샘플링
@@ -22,7 +22,7 @@ lane_perception:
     y_max: 1.5
     min_blob_points: 30        # 형태 필터
     min_elongation: 3.0
-    lane_width: 0.8            # [m] 현장 실측으로 교체 (테이프 안쪽 간격)
+    lane_width: 1.2            # [m] 실차 영상 기준 차선 폭. 양쪽 경계 검증과 한쪽 검출 시 중심선 추정에 사용
     x_start: 0.3               # 중심선 시작 [m]
     ds: 0.1                    # 중심선 점 간격 [m]
     debug_rate_hz: 5.0         # 디버그 이미지 발행 주기, 0이면 끔

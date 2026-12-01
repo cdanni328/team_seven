@@ -14,10 +14,7 @@ class MaskBackend:
 
 
 class HsvMask(MaskBackend):
-    """OpenCV HSV (H 0~179) 범위로 노란색만 남긴다.
-
-    주황 박스(H 약 5~17)를 거르기 위해 h_min을 18 이상으로 둔다.
-    """
+    """설정한 OpenCV HSV 범위(H 0~179)에 해당하는 픽셀을 남긴다."""
 
     def __init__(self, h_min=18, h_max=35, s_min=80, s_max=255, v_min=80, v_max=255,
                  open_kernel=3, close_kernel=5):
