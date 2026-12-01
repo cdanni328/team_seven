@@ -5,7 +5,8 @@ usage: quick_calib.py <out_dir> <img_dir> [<img_dir> ...]
 - 코너 검출 결과를 <out_dir>/corners.npz 에 캐시 (다음 실행은 검출 생략)
 - 보드가 0.3 m보다 가까운 장면(초점 흐림)과 오차 큰 장면 제거
 - 화면 위치/거리/기울기가 겹치지 않게 최대 MAX_VIEWS장만 골라 계산
-- 출력: ost_full.yaml (1920x1200), ost_crop.yaml (1280x720, offset 320,240)
+- 출력: 사진이 전체 센서(1920x1200)면 ost_full.yaml + ost_crop.yaml (1280x720, offset 320,240),
+  차량 설정 그대로(1280x720 crop) 찍은 사진이면 ost_crop.yaml 하나
   P는 alpha=1(잘림 없음, 검은 테두리), 정사각 픽셀, 주점은 영상 중앙
 """
 import glob
@@ -16,7 +17,8 @@ import cv2
 import numpy as np
 
 COLS, ROWS, SQ = 10, 7, 0.025
-W, H = 1920, 1200
+W, H = 1920, 1200   # 사진에서 다시 읽는다
+FULL = (1920, 1200)
 CROP = (320, 240, 1280, 720)   # offset_x, offset_y, width, height (flir_camera.yaml)
 MAX_VIEWS = 40
 out_dir, dirs = sys.argv[1], sys.argv[2:]
@@ -28,16 +30,23 @@ if os.path.exists(cache):
     d = np.load(cache, allow_pickle=True)
     names, corners = list(d['names']), list(d['corners'])
     print(f'cache: {len(corners)} views')
+    H, W = cv2.imread(str(names[0]), 0).shape
 else:
     names, corners = [], []
     fs = [f for dd in dirs for f in sorted(glob.glob(dd + '/left-*.png'))]
+    H, W = cv2.imread(fs[0], 0).shape
     for i, f in enumerate(fs):
         g = cv2.imread(f, 0)
         small = cv2.resize(g, (W // 2, H // 2))           # 절반 크기로 빠르게 찾고
         ok, c = cv2.findChessboardCorners(small, (COLS, ROWS),
                                           cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE | cv2.CALIB_CB_FAST_CHECK)
+        if ok:
+            c = c * 2.0
+        else:                                             # 작게 찍힌 보드는 원본 해상도로 다시
+            ok, c = cv2.findChessboardCorners(g, (COLS, ROWS),
+                                              cv2.CALIB_CB_ADAPTIVE_THRESH | cv2.CALIB_CB_NORMALIZE_IMAGE)
         if ok:                                            # 원본에서 subpixel 보정
-            c = cv2.cornerSubPix(g, c * 2.0, (11, 11), (-1, -1), (3, 30, 1e-3))
+            c = cv2.cornerSubPix(g, c, (11, 11), (-1, -1), (3, 30, 1e-3))
             names.append(f)
             corners.append(c)
         print(f'\rdetect {i + 1}/{len(fs)} ok {len(corners)}', end='', flush=True)
@@ -164,8 +173,11 @@ projection_matrix:
     print(f'wrote {path}: P f={f:.1f}, corner model valid={valid}')
 
 
-write(os.path.join(out_dir, 'ost_full.yaml'), W, H, K)
-Kc = K.copy()
-Kc[0, 2] -= CROP[0]
-Kc[1, 2] -= CROP[1]
-write(os.path.join(out_dir, 'ost_crop.yaml'), CROP[2], CROP[3], Kc)
+if (W, H) == FULL:
+    write(os.path.join(out_dir, 'ost_full.yaml'), W, H, K)
+    Kc = K.copy()
+    Kc[0, 2] -= CROP[0]
+    Kc[1, 2] -= CROP[1]
+    write(os.path.join(out_dir, 'ost_crop.yaml'), CROP[2], CROP[3], Kc)
+else:
+    write(os.path.join(out_dir, 'ost_crop.yaml'), W, H, K)
