@@ -40,6 +40,12 @@ class LapRecorder:
         lat = abs(float(self.h0[0] * rel[1] - self.h0[1] * rel[0]))
         return s, lat
 
+    def reposition(self, x, y):
+        """Resume the partial lap without counting a localization jump as travel."""
+        self._last_xy = (x, y)
+        self._s_prev, _ = self.gate_coords(x, y)
+        self.dist_since_gate = 0.0
+
     def update(self, x, y, yaw, t, mode=''):
         """pose 하나 → 이번에 한 바퀴를 완료했으면 True."""
         if not self.started:

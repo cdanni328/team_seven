@@ -86,6 +86,7 @@ def main(argv=None):
     ap.add_argument('--free-start', action='store_true',
                     help='출발점 앞뒤를 매핑 궤적에 고정하지 않음 (매핑을 벽에 붙어 시작해 여유 거리가 부족할 때). '
                          'premapped 출발 직후 경로와 차 위치가 조금 어긋날 수 있다')
+    ap.add_argument('--minimum-curvature', action='store_true', help='최소 곡률 경로 생성 (기본은 센터라인)')
     ap.add_argument('--allow-reference', action='store_true',
                     help='SLSQP 최적화가 실패해 기준선을 쓴 경로도 저장 (기본은 저장하지 않음)')
     try:
@@ -126,7 +127,8 @@ def main(argv=None):
         return 1
     try:
         res = build_repeat_path(lap, p0, GridMap.from_msg(course.grid), bp,
-                                start_xy=None if args.free_start else graph[0])
+                                start_xy=None if args.free_start else graph[0],
+                                centerline=not args.minimum_curvature)
     except BuildError as e:
         print(f'실패: {e}')
         if '수동 출발 궤적' in str(e):
@@ -142,6 +144,7 @@ def main(argv=None):
         return 1
     new_meta = dict(meta)
     new_meta.update({'start_xy': [float(p0[0]), float(p0[1])], 'built_by': 'build_course',
+                     'path_type': 'minimum_curvature' if args.minimum_curvature else 'centerline',
                      'free_start': bool(args.free_start),
                      'built_at': datetime.datetime.now().isoformat(timespec='seconds'),
                      'build_params': {k: float(getattr(bp, k)) for k in

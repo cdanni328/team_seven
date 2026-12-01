@@ -21,7 +21,7 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
    ros2 service call /track_slam/save_map std_srvs/srv/Trigger
    ```
 
-   경로는 매핑이 끝난 뒤 저장된 지도로 만든다(차량 없이 가능):
+   매핑이 끝나면 저장된 지도에서 양쪽 경계의 중앙을 따르는 경로를 생성한다(차량 없이 가능).
 
    ```bash
    ros2 run lap_planner build_course                     # maps/track.map.zip → maps/track.zip + track.png(미리보기)
@@ -33,7 +33,17 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
    ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=true
    ```
 
-   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서 추종 조건이 충족되면 첫 바퀴부터 `/source=repeat`로 MAP 조향과 웨이포인트 속도를 사용한다. 이후 관측이나 추종 조건이 깨지면 기존 반응형 복귀 규칙이 적용된다.
+   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서는 `/source=repeat`로 MAP 제어기를 사용한다. 지도에 없던 장애물이 경로와 겹치면 좌우 우회를 SLSQP로 계산한다. 지도 여유, 장애물과의 거리, 조향 한계를 통과한 경로를 추종하고 센터라인으로 복귀한다. 첫 MAP 출발 후 추종 명령이 해제되면 융합 스캔을 사용하는 disparity가 최고 3.0 m/s로 주행하고, MAP 조건이 회복되면 복귀한다. 전방 안전 속도 상한과 조이스틱 정지 조건이 주행에 우선한다. RViz의 차량 옆 **Current controller**에 MAP, Disparity, STOP과 속도 명령이 표시된다.
+
+   위치 추정을 잃으면 RViz의 지도 화면에서 **2D Pose Estimate**를 선택한다. 지도에서 차량의 실제 위치를 클릭하고 차가 향하는 방향으로 드래그한다. `track_slam`이 이후 센서 관측 두 번에서 정합을 확인하면 MAP 추종이 다시 가능해진다. 시뮬레이션에서는 `rviz_vehicle` 창에서 위치 추정을 보정한다. `rviz_world`의 같은 도구는 시뮬레이터의 출발 자세를 지정한다.
+
+   이미 저장된 ZIP은 생성 당시의 경로를 담고 있다. 기존 지도의 센터라인을 별도 파일로 만들어 시험할 수 있다.
+
+   ```bash
+   ros2 run lap_planner build_course --map maps/track.map.zip --out maps/sim.centerline.zip --free-start --set v_cap=1.5
+   ros2 launch course_sim sim_launch.py profile:=premapped world_start:=path \
+     world_file:="$PWD/maps/sim.centerline.zip" course_file:="$PWD/maps/sim.centerline.zip"
+   ```
 
 코스 파일 기본 위치는 워크스페이스의 `maps/`다(`course_file:=`로 바꿀 수 있다, 자세한 내용은 [maps/README.md](maps/README.md)). `track.zip`에는 `map.pgm`, `map.yaml`, 정합 레이어와 보정 궤적을 담은 `track-v1.cdr`, 출발점·폐합 여부를 담은 `meta.yaml`, 미터 단위 좌표와 m/s 단위 목표 속도를 담은 `waypoints.csv`가 들어 있다. `profile:=repeat`는 주행 중 첫 바퀴에서 학습하는 기존 방식이다. 시뮬레이터에서는 다음 두 명령을 순서대로 사용한다. 첫 실행에서는 같은 ROS 도메인과 `ROS_LOCALHOST_ONLY=1`인 조작 노드가 `/teleop`에 `AckermannDriveStamped`를 발행해야 차량이 움직인다. 시뮬레이션용 코스는 별도 파일에 저장한다.
 
@@ -41,6 +51,27 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 ros2 launch course_sim sim_launch.py profile:=mapping          # maps/sim.zip
 # 수동 한 바퀴와 저장 완료 후 첫 실행을 종료한다.
 ros2 launch course_sim sim_launch.py profile:=premapped
+```
+
+### 실차 저장 지도로 시뮬레이션하기
+
+워크스페이스 루트에서 실행한다. `world_file`은 시뮬레이터가 LiDAR와 차선 관측을 생성할 환경이고, `course_file`은 자율주행 스택이 정합·추종할 코스다. 실차 코스를 재현하려면 두 인자에 같은 ZIP을 지정한다.
+
+```bash
+ros2 launch course_sim sim_launch.py profile:=premapped \
+  world_file:="$PWD/maps/track.zip" course_file:="$PWD/maps/track.zip" world_start:=path
+```
+
+`world_start:=path`는 첫 웨이포인트 위치와 경로 방향에서 시작한다. `world_start:=recorded`(기본값)는 매핑 첫 자세에서 출발 조건을 검사한다. RViz 없이 실행하려면 `use_rviz:=false`를 붙인다. 덕트와 장애물은 LiDAR 반사점이 뒷받침하는 점유 셀에서, 카메라 차선은 저장된 차선 좌표에서 모사한다. 시뮬레이션에서는 영상 검출과 바닥 마찰 오차를 재현하지 않는다.
+
+#### 시뮬레이션에 박스 장애물 추가
+
+`rviz_world`의 **Publish Point** 도구를 선택해 트랙 바닥을 클릭하면 주황색 박스가 놓인다. 클릭할 때마다 박스를 하나씩 추가할 수 있다. 출발 전에 배치하려면 실행 명령에 `wait_for_pose:=true`를 붙이고, 배치 후 같은 창의 **2D Pose Estimate**로 출발 위치와 방향을 지정한다.
+
+한 변의 기본 길이는 0.20 m다. 실행 시 `obstacle_size:=0.25`로 길이를 바꾸거나 `obstacles:='4.48,-0.83;3.0,-6.0'`처럼 여러 박스의 지도 XY 좌표를 미터로 지정할 수 있다. 배치한 박스는 모의 LiDAR와 충돌 검사에 반영된다. 추가한 박스는 재실행하면 초기화되며, 실행 중에는 다음 명령으로 한꺼번에 제거할 수 있다.
+
+```bash
+ROS_LOCALHOST_ONLY=1 ros2 service call /sim/clear_obstacles std_srvs/srv/Trigger
 ```
 
 ## 차량 센서

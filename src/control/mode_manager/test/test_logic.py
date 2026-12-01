@@ -168,3 +168,29 @@ def test_premapped_start_waits_for_first_authorized_repeat():
     assert step(0.3) > 0 and mm.source == 'repeat'
     mm.on_repeat_active(0.4, False)
     assert step(0.4) > 0 and mm.source == 'duct'
+    assert step(0.41, 0.) == 0. and mm.source == 'stop'
+    mm.on_repeat_active(0.45, True)
+    assert step(0.45) > 0 and mm.source == 'repeat'
+    mm.reset_repeat_authorization()
+    assert step(0.5) == 0. and mm.source == 'stop'
+
+
+def test_repeat_only_stops_after_selected_route_becomes_invalid():
+    logic = ModeLogic(Params(use_repeat=True, repeat_in_lane=True, repeat_only=True))
+    logic.on_repeat_active(0., True)
+    logic.step(0., DUCT_SCAN, DUCT_CMD, LANE_CMD, REPEAT_CMD)
+    assert logic.source == 'repeat'
+    logic.on_repeat_active(DT, False)
+    speed, *_ = logic.step(DT, DUCT_SCAN, DUCT_CMD, LANE_CMD, REPEAT_CMD)
+    assert speed == 0.
+    assert logic.source == 'stop'
+
+
+def test_disparity_cap_applies_on_first_cycle_after_fast_map():
+    mode = ModeLogic(Params(wait_for_repeat=True, use_repeat=True, repeat_in_lane=True,
+                            duct_speed_limit=3.0))
+    mode.speed = 4.5
+    mode.used_repeat = True
+    speed, *_ = mode.step(0., DUCT_SCAN, (3., 0.), None, (4.5, 0.), 6.)
+    assert mode.source == 'duct'
+    assert speed == 3.0

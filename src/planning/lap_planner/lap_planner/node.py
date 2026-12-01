@@ -24,9 +24,10 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, Int32, String
+from std_msgs.msg import Bool, Header, Int32, String
 from tf2_ros import Buffer, TransformException, TransformListener
 
+from lap_planner.avoidance import LocalAvoidance
 from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
 from lap_planner.course_archive import map_file_for, save_course
@@ -119,6 +120,12 @@ class LapPlanner(Node):
         self.localization_ok = False
         self.localization_stamp = None
         self.scan_xy = None
+        self.scan_stamp = None
+        self.pose_reset_stamp = None
+        self.reanchor_recorder = False
+        self.avoidance = None
+        self.selected_tracker = None
+        self.avoidance_waiting = False
         self.lane_paths = {}
         self.tracker = None
         self.build_req_t = None
@@ -162,6 +169,8 @@ class LapPlanner(Node):
                 course, path, speeds = load_course(self.course_file, self.map_frame)
                 grid = GridMap.from_msg(course.grid)
                 self.install_tracker(path, np.minimum(speeds, self.bp.v_cap), grid)
+                self.avoidance = LocalAvoidance(self.tracker, grid, self.bp)
+                self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
                 self.fsm.load_course()
                 self.course_pub = self.create_publisher(FrozenCourse, '/track_slam/course_snapshot', latched)
                 self.course_pub.publish(course)
@@ -264,9 +273,27 @@ class LapPlanner(Node):
         self.localization_ok = msg.data
         self.localization_stamp = self.get_clock().now()
 
+    def on_pose_reset(self, msg):
+        self.pose_reset_stamp = Time.from_msg(msg.stamp)
+        self.reanchor_recorder = self.recorder.started
+        self.localization_ok = False
+        self.scan_xy = None
+        self.scan_stamp = None
+        self.tracker.idx = None
+        self.tracker.last_xy = None
+        self.tracker.active = False
+        self.tracker.healthy_since = None
+        self.avoidance.reset()
+        self.selected_tracker = None
+        self.publish_active(False)
+        self.pub_path.publish(make_path(self.tracker.P, self.map_frame, self.get_clock().now().to_msg()))
+
     def on_scan(self, msg):
         if self.fsm.state != REPEAT:
             self.scan_xy = None
+            return
+        stamp = Time.from_msg(msg.header.stamp)
+        if self.pose_reset_stamp is not None and (stamp < self.pose_reset_stamp or not self.localization_ok):
             return
         try:
             tf = self.tf_buffer.lookup_transform(self.map_frame, msg.header.frame_id, Time())
@@ -282,6 +309,7 @@ class LapPlanner(Node):
         R = _quat_to_rot(q.x, q.y, q.z, q.w)
         pts = np.stack([lx, ly, np.zeros_like(lx)], axis=1) @ R.T + np.array([t.x, t.y, t.z])
         self.scan_xy = pts[:, :2]
+        self.scan_stamp = stamp
 
     def pose(self):
         """→ (x, y, yaw, TF 나이 [s]) 또는 None."""
@@ -409,6 +437,10 @@ class LapPlanner(Node):
                 self.log_state()
             elif st == REPEAT and not self.recorder.started and self.localization_ok:
                 self.recorder.start(x, y, yaw, now, self.mode)
+            elif self.reanchor_recorder:
+                if self.localization_ok and age <= self.tp.tf_max_age:
+                    self.recorder.reposition(x, y)
+                    self.reanchor_recorder = False
             elif self.recorder.started and st != WAIT_START and self.tick % 2 == 0:   # 20 Hz 기록
                 if self.recorder.update(x, y, yaw, now, self.mode):
                     self.get_logger().info(
@@ -441,8 +473,9 @@ class LapPlanner(Node):
             pose_usable = (self.localization_ok and self.localization_stamp is not None
                            and 0 <= (now_ros - self.localization_stamp).nanoseconds < 300_000_000)
             if pose is None or not pose_usable:
-                self.tracker.active = False
-                self.tracker.healthy_since = None
+                tracker = self.selected_tracker or self.tracker
+                tracker.active = False
+                tracker.healthy_since = None
                 self.publish_active(False)
             else:
                 x, y, yaw, age = pose
@@ -450,9 +483,33 @@ class LapPlanner(Node):
                     (side, points) for side, (stamp, points) in self.lane_paths.items()
                     if -0.05 <= now - stamp <= self.lane_path_timeout and len(points) >= 2
                 ]
-                v, s, active, reason, changed = self.tracker.step(
+                tracker = self.tracker
+                if self.avoidance is not None:
+                    scan = self.scan_xy if (self.scan_stamp is not None
+                            and 0 <= (now_ros - self.scan_stamp).nanoseconds < 250_000_000) else None
+                    tracker = self.avoidance.update(now, (x, y), scan)
+                    if tracker is None:
+                        if self.selected_tracker is not None:
+                            self.selected_tracker.active = False
+                            self.selected_tracker.healthy_since = None
+                        if not self.avoidance_waiting:
+                            self.get_logger().info('MAP 대기: 유효한 LiDAR 또는 검증된 회피 경로 필요')
+                        self.avoidance_waiting = True
+                        self.publish_active(False)
+                        return
+                    self.avoidance_waiting = False
+                    if tracker is not self.selected_tracker:
+                        previous = self.selected_tracker
+                        self.selected_tracker = tracker
+                        self.pub_path.publish(make_path(tracker.P, self.map_frame, now_ros.to_msg()))
+                        if tracker is self.avoidance.detour:
+                            self.get_logger().info('SQP 회피 경로 적용')
+                        elif previous is not None:
+                            self.get_logger().info('센터라인 복귀')
+                v, s, active, reason, changed = tracker.step(
                     now, x, y, yaw, self.speed, self.steer, age, self.scan_xy,
-                    lane_edges=lane_edges, lane_required=self.mode == 'LANE')
+                    lane_edges=lane_edges, lane_required=self.avoidance is None and self.mode == 'LANE',
+                    check_route_lanes=self.avoidance is not None)
                 out = AckermannDriveStamped()
                 out.header.stamp = now_ros.to_msg()
                 out.header.frame_id = self.base_frame
@@ -466,7 +523,7 @@ class LapPlanner(Node):
                     if active:
                         self.get_logger().info('반복 주행 사용 (active)')
                     else:
-                        self.get_logger().warn(f'반복 주행 중단 → 반응형: {reason} (지도 위치 {x:.2f}, {y:.2f})')
+                        self.get_logger().warn(f'MAP 추종 해제: {reason} (지도 위치 {x:.2f}, {y:.2f})')
         else:
             self.publish_active(False)
 
@@ -502,6 +559,8 @@ def main():
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if node.avoidance is not None:
+            node.avoidance.close()
         node.destroy_node()
         rclpy.try_shutdown()
 

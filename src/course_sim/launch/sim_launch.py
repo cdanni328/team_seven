@@ -41,6 +41,9 @@ def generate_launch_description():
     lc = LaunchConfiguration
     return LaunchDescription([
         SetEnvironmentVariable('ROS_LOCALHOST_ONLY', '1'),
+        DeclareLaunchArgument('world_start', default_value='recorded', choices=['recorded', 'path'],
+                              description='지도 트랙 출발 자세: 매핑 시작점(recorded) 또는 첫 웨이포인트(path)'),
+        DeclareLaunchArgument('world_file', default_value='', description='시뮬레이션 트랙으로 쓸 premapped 코스 ZIP (기본: 타원 트랙)'),
         DeclareLaunchArgument('course_file', default_value=os.path.join(workspace_maps_dir(), 'sim.zip'),
                               description='mapping 저장 / premapped 로드 코스 파일'),
         DeclareLaunchArgument('profile', default_value='repeat', description='safe / repeat / fast / mapping / premapped'),
@@ -49,6 +52,8 @@ def generate_launch_description():
                               description='false면 자율주행 스택을 띄우지 않음 (다른 터미널에서 autonomy_launch.py)'),
         DeclareLaunchArgument('wait_for_pose', default_value='false',
                               description='true면 RViz 2D Pose Estimate로 초기 자세를 지정할 때까지 대기'),
+        DeclareLaunchArgument('obstacles', default_value='', description='시작할 때 추가할 박스 좌표 (x,y;x,y, 단위 m)'),
+        DeclareLaunchArgument('obstacle_size', default_value='0.20', description='추가 박스 한 변의 길이 [m]'),
         DeclareLaunchArgument('pipe_gap', default_value='0.3',
                               description='노란 테이프 끝과 덕트 파이프 시작 사이 간격 [m]'),
         DeclareLaunchArgument('cam_start', default_value='-2.0',
@@ -69,7 +74,11 @@ def generate_launch_description():
         Node(package='course_sim', executable='course_sim_node', name='course_sim', output='screen',
              parameters=[{
                  'profile': lc('profile'),
+                 'world_start': lc('world_start'),
+                 'world_file': ParameterValue(lc('world_file'), value_type=str),
                  'wait_for_pose': ParameterValue(lc('wait_for_pose'), value_type=bool),
+                 'obstacles': ParameterValue(lc('obstacles'), value_type=str),
+                 'obstacle_size': ParameterValue(lc('obstacle_size'), value_type=float),
                  'pipe_gap': ParameterValue(lc('pipe_gap'), value_type=float),
                  'cam_start': ParameterValue(lc('cam_start'), value_type=float),
                  'cam_end': ParameterValue(lc('cam_end'), value_type=float),

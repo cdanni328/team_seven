@@ -11,9 +11,19 @@ from ackermann_msgs.msg import AckermannDriveStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
-from std_msgs.msg import Bool, Float32, String
+from std_msgs.msg import Bool, Float32, Header, String
+from visualization_msgs.msg import Marker
 
 from mode_manager.logic import ModeLogic, Params, joystick_armed
+
+
+CONTROLLER_LABELS = {
+    'repeat': ('MAP', (0.35, 0.65, 1.0)),
+    'duct': ('Disparity', (0.25, 1.0, 0.50)),
+    'lane': ('Camera lane', (1.0, 0.85, 0.20)),
+    'stop': ('STOP', (1.0, 0.35, 0.30)),
+    'joy_hold': ('JOYSTICK HOLD', (1.0, 0.60, 0.25)),
+}
 
 
 class ModeManager(Node):
@@ -22,10 +32,11 @@ class ModeManager(Node):
         d = Params()
         kw = {}
         for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
-                  'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz']:
+                  'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz',
+                  'duct_speed_limit']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
-        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat']:
+        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
         kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()
@@ -54,6 +65,8 @@ class ModeManager(Node):
         self.create_subscription(Bool, '/lane/ok', self.on_lane_ok, 10)
         self.create_subscription(AckermannDriveStamped, '/repeat/drive', self.on_repeat, 10)
         self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
+        if self.p.wait_for_repeat:
+            self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
         if self.require_speed_limit:
             self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
         if self.require_joystick:
@@ -61,6 +74,7 @@ class ModeManager(Node):
         self.pub = self.create_publisher(AckermannDriveStamped, '/drive', 10)
         self.mode_pub = self.create_publisher(String, '/mode', 10)
         self.source_pub = self.create_publisher(String, '/source', 10)
+        self.status_pub = self.create_publisher(Marker, '/control/controller_status', 5)
         self.last_source = None
         self.create_timer(1.0 / self.p.rate_hz, self.step)
         self.t0 = time.monotonic()
@@ -92,6 +106,10 @@ class ModeManager(Node):
 
     def on_lane_ok(self, msg):
         self.logic.on_lane_ok(time.monotonic(), msg.data)
+
+    def on_pose_reset(self, msg):
+        self.repeat, self.repeat_t = None, -1e9
+        self.logic.reset_repeat_authorization()
 
     def on_repeat(self, msg):
         self.repeat, self.repeat_t = (msg.drive.speed, msg.drive.steering_angle), time.monotonic()
@@ -131,6 +149,7 @@ class ModeManager(Node):
         self.mode_pub.publish(String(data=mode))
         source = self.logic.source if armed else 'joy_hold'
         self.source_pub.publish(String(data=source))
+        self.publish_controller_status(out, source)
         if source != self.last_source:
             if self.last_source is not None:
                 self.get_logger().info(f'명령 출처: {self.last_source} → {source}  ({now - self.t0:.1f}초)')
@@ -140,6 +159,24 @@ class ModeManager(Node):
         self.count += 1
         if self.count % int(self.p.rate_hz * 5) == 0:
             self.get_logger().info(f'[{mode}/{source}] {v:4.2f} m/s {s:+5.2f} rad')
+
+    def publish_controller_status(self, drive, source):
+        label, rgb = CONTROLLER_LABELS[source]
+        marker = Marker()
+        marker.header = drive.header
+        marker.ns = 'controller_status'
+        marker.type = Marker.TEXT_VIEW_FACING
+        marker.action = Marker.ADD
+        marker.frame_locked = True
+        marker.lifetime.nanosec = 400_000_000
+        marker.pose.position.x = 0.50
+        marker.pose.position.z = 0.45
+        marker.pose.orientation.w = 1.0
+        marker.scale.z = 0.25
+        marker.color.r, marker.color.g, marker.color.b = rgb
+        marker.color.a = 1.0
+        marker.text = f'{label} | cmd {drive.drive.speed:.2f} m/s'
+        self.status_pub.publish(marker)
 
 
 def main():

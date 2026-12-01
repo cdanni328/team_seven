@@ -81,6 +81,10 @@ def lane_check(edges, required, speed, steer, command_speed, command_steer, p):
     rear_y = y0 + s * arc_x + c * arc_y
     xs = np.concatenate((rear_x, rear_x + p.wheelbase * np.cos(yaw + turn)))
     ys = np.concatenate((rear_y, rear_y + p.wheelbase * np.sin(yaw + turn)))
+    return check_lane_clearance(edges, required, xs, ys, p.lane_margin)
+
+
+def check_lane_clearance(edges, required, xs, ys, margin):
     checked = False
     for side, points in edges:
         edge_y = np.interp(xs, points[:, 0], points[:, 1], left=np.nan, right=np.nan)
@@ -88,7 +92,7 @@ def lane_check(edges, required, speed, steer, command_speed, command_steer, p):
         valid = np.isfinite(clearance)
         if valid.any():
             checked = True
-            if np.min(clearance[valid]) < p.lane_margin:
+            if np.min(clearance[valid]) < margin:
                 return '카메라 차선 경계 여유 부족'
     return '차선 경계 미확인' if required and not checked else ''
 
@@ -176,7 +180,7 @@ class PathTracker:
         return int(np.count_nonzero(dist < self.p.car_half_width + self.p.obstacle_margin))
 
     # ---------------------------------------------------------------- 한 주기
-    def step(self, now, x, y, yaw, v, steer, tf_age, scan_xy=None, lane_edges=(), lane_required=False):
+    def step(self, now, x, y, yaw, v, steer, tf_age, scan_xy=None, lane_edges=(), lane_required=False, check_route_lanes=False):
         """→ (속도, 조향, active, 이유, 상태가 바뀌었는지)."""
         p = self.p
         jump = 0.0 if self.last_xy is None else math.hypot(x - self.last_xy[0], y - self.last_xy[1])
@@ -216,7 +220,20 @@ class PathTracker:
         n_obs = self.obstacle_points(scan_xy, s_now)
         if n_obs >= p.obstacle_min_points:
             reasons.append(f'경로 위 장애물 점 {n_obs}개')
-        lane_reason = lane_check(lane_edges, lane_required, v, steer, speed_cmd, steer_cmd, p)
+        if check_route_lanes and lane_edges:
+            # Inspect the route through the bend, using the measured pose for
+            # the vehicle's current front axle and the path ahead for the rest.
+            horizon = max(0.8, 0.8 * max(abs(v), speed_cmd))
+            distances = np.linspace(0.1, horizon, 12)
+            samples = np.array([(x, y), (x + p.wheelbase * math.cos(yaw), y + p.wheelbase * math.sin(yaw))]
+                               + [self.point_at(s_now + d) for d in distances]
+                               + [self.point_at(s_now + d + p.wheelbase) for d in distances])
+            dx, dy = (samples - (x, y)).T
+            c, s = math.cos(yaw), math.sin(yaw)
+            lane_reason = check_lane_clearance(lane_edges, lane_required, c * dx + s * dy,
+                                               -s * dx + c * dy, p.lane_margin)
+        else:
+            lane_reason = lane_check(lane_edges, lane_required, v, steer, speed_cmd, steer_cmd, p)
         if lane_reason:
             reasons.append(lane_reason)
 

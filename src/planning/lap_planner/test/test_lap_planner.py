@@ -68,6 +68,16 @@ def test_recorder_detects_gate_exactly_once(driven):
     assert abs(length - syn.L) < 1.5
 
 
+def test_recorder_does_not_count_localization_reset_as_travel():
+    rec = LapRecorder()
+    rec.start(0., 0., 0., 0.)
+    rec.update(-0.2, 0., 0., 1.)
+    rec.reposition(20., 0.)
+    assert not rec.update(20.1, 0., 0., 2.)
+    assert rec.laps == 0
+    assert rec.total_dist == pytest.approx(0.3)
+
+
 def test_recorder_counts_second_lap(driven):
     pts, hd, _ = driven
     rec = LapRecorder(0.05, 15.0, 1.0)

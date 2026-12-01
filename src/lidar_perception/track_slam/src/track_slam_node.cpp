@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <message_filters/subscriber.h>
 #include <message_filters/time_synchronizer.h>
@@ -26,6 +27,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/header.hpp>
 #include <std_msgs/msg/int32.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
@@ -55,6 +57,7 @@ struct SensorHits
 };
 
 using Course = msg::FrozenCourse;
+using InitialPose = geometry_msgs::msg::PoseWithCovarianceStamped;
 
 std::vector<float> pack_points(const Points & points)
 {
@@ -223,6 +226,9 @@ public:
     } else if (course_mode == "saved") {
       course_sub_ = create_subscription<Course>("/track_slam/course_snapshot", latched,
         [this](Course::ConstSharedPtr course) {restore(*course);});
+      pose_reset_pub_ = create_publisher<std_msgs::msg::Header>("/track_slam/pose_reset", 10);
+      initial_pose_sub_ = create_subscription<InitialPose>(
+        "/initialpose", 10, [this](InitialPose::ConstSharedPtr msg) {on_initial_pose(*msg);});
     }
     if (separate_layers_) {
       raw_filter_.subscribe(this, "/scan", rmw_qos_profile_sensor_data);
@@ -309,6 +315,47 @@ private:
     lane_cells_pub_->publish(lanes);
     reference_pub_->publish(reference);
     RCLCPP_INFO(get_logger(), "Saved map loaded; waiting for start-line localization");
+  }
+
+  void on_initial_pose(const InitialPose & msg)
+  {
+    if (!frozen_matcher_ || msg.header.frame_id != map_frame_) {
+      RCLCPP_WARN(get_logger(), "2D Pose Estimate requires a loaded course and frame '%s'",
+        map_frame_.c_str());
+      return;
+    }
+
+    const auto & pose = msg.pose.pose;
+    const auto & q = pose.orientation;
+    const double norm = std::hypot(std::hypot(q.x, q.y), std::hypot(q.z, q.w));
+    if (!std::isfinite(pose.position.x) || !std::isfinite(pose.position.y) ||
+      !std::isfinite(norm) || norm < 1e-9)
+    {
+      RCLCPP_WARN(get_logger(), "Invalid 2D Pose Estimate");
+      return;
+    }
+    const auto rotation = tf2::Quaternion(q.x / norm, q.y / norm, q.z / norm, q.w / norm);
+    start_seed_.emplace(pose.position.x, pose.position.y, tf2::getYaw(rotation));
+    pose_reset_stamp_ = now();
+    failures_ = 0;
+    recovering_ = true;  // Reuse the two-scan confirmation before declaring a valid pose.
+    pending_recovery_.reset();
+    last_recovery_attempt_.reset();
+    publish_valid(false);
+    std_msgs::msg::Header reset;
+    reset.frame_id = map_frame_;
+    reset.stamp = *pose_reset_stamp_;
+    pose_reset_pub_->publish(reset);
+    RCLCPP_INFO(get_logger(), "2D Pose Estimate received (%.2f, %.2f, %.2f rad); verifying scans",
+      start_seed_->GetX(), start_seed_->GetY(), start_seed_->GetHeading());
+  }
+
+  void apply_pose_seed(const Pose2 & odom)
+  {
+    if (start_seed_) {
+      correct_transform(odom, *start_seed_);
+      start_seed_.reset();
+    }
   }
 
   void configure_mapper(double min_distance, double min_heading)
@@ -469,6 +516,7 @@ private:
     }
     const rclcpp::Time stamp(scan.header.stamp, get_clock()->get_clock_type());
     if ((now() - stamp).seconds() > 0.30 ||
+      (pose_reset_stamp_ && stamp < *pose_reset_stamp_) ||
       (last_processed_ && (stamp - *last_processed_).seconds() < min_scan_interval_))
     {
       return;
@@ -496,10 +544,7 @@ private:
           publish_valid(false);
           return;
         }
-        if (start_seed_) {
-          correct_transform(odom, *start_seed_);
-          start_seed_.reset();
-        }
+        apply_pose_seed(odom);
         hits = sensor_hits(*raw, stamp);
         if (frozen_) {
           last_processed_ = stamp;
@@ -518,6 +563,7 @@ private:
       observation->SetCorrectedPose(odom);
 
       if (frozen_) {
+        apply_pose_seed(odom);
         observation->SetCorrectedPose(Pose2());
         hits.lidar = observation->GetPointReadings(true);
         publish_valid(localize(hits, odom, stamp));
@@ -682,12 +728,13 @@ private:
   void correct_transform(const Pose2 & odom, const Pose2 & corrected)
   {
     map_from_odom_ = karto::Transform(odom, corrected).TransformPose(Pose2());
+    have_map_transform_ = true;
   }
 
   void publish_transform()
   {
     const auto stamp = now();
-    if (keyframes_.empty() && !(course_sub_ && frozen_ && !start_seed_)) {
+    if (!have_map_transform_) {
       return;
     }
     // Keep the last map correction for dead reckoning. The planner separately gates on scan match validity.
@@ -893,6 +940,10 @@ private:
   OdomPrior odom_prior_;
   std::unique_ptr<Course> snapshot_;
   std::optional<Pose2> start_seed_;
+  std::optional<rclcpp::Time> pose_reset_stamp_;
+  rclcpp::Publisher<std_msgs::msg::Header>::SharedPtr pose_reset_pub_;
+  rclcpp::Subscription<InitialPose>::SharedPtr initial_pose_sub_;
+  bool have_map_transform_ = false;
   rclcpp::Publisher<Course>::SharedPtr course_pub_;
   rclcpp::Publisher<Course>::SharedPtr draft_pub_;
   rclcpp::Publisher<std_msgs::msg::Int32>::SharedPtr loop_pub_;

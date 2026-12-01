@@ -18,10 +18,12 @@ def curvature_closed(pts):
     return 2.0 * cross / den
 
 
-def speed_profile(pts, ds, v_cap, a_lat, a_acc, a_dec, v_min):
+def speed_profile(pts, ds, v_cap, a_lat, a_acc, a_dec, v_min, limits=None):
     """닫힌 경로의 목표 속도와 곡률. ds[i]는 i에서 다음 점까지의 실제 거리다."""
     kappa = curvature_closed(pts)
     v = np.minimum(v_cap, np.sqrt(a_lat / np.maximum(np.abs(kappa), 1e-6)))
+    if limits is not None:
+        v = np.minimum(v, limits)
     n = len(v)
     distances = np.broadcast_to(ds, (n,))
     for it in range(10):

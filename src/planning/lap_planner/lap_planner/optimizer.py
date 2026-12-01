@@ -25,12 +25,12 @@ def second_diff(P):
     return np.roll(P, -1, axis=0) - 2.0 * P + np.roll(P, 1, axis=0)
 
 
-def objective(d, ref, normals, w_dev):
+def objective(d, ref, normals, w_dev, target=0.0):
     P = ref + d[:, None] * normals
     Q = second_diff(P)
-    J = float(np.sum(Q * Q) + w_dev * np.sum(d * d))
+    J = float(np.sum(Q * Q) + w_dev * np.sum((d - target) ** 2))
     G = 2.0 * (np.roll(Q, 1, axis=0) - 2.0 * Q + np.roll(Q, -1, axis=0))
-    grad = np.sum(G * normals, axis=1) + 2.0 * w_dev * d
+    grad = np.sum(G * normals, axis=1) + 2.0 * w_dev * (d - target)
     return J, grad
 
 
@@ -39,7 +39,7 @@ def curvature_cost(P):
     return float(np.sum(Q * Q))
 
 
-def unconstrained_start(ref, normals, w_dev, idx, d_base):
+def unconstrained_start(ref, normals, w_dev, idx, d_base, target=0.0):
     """고정 변수는 d_base 값으로 두고, 자유 변수(idx)에 대해 경계 없는 최소점을 구한다."""
     n = len(ref)
     K = np.zeros((n, n))
@@ -47,7 +47,7 @@ def unconstrained_start(ref, normals, w_dev, idx, d_base):
     for off, coef in ((-2, 1.0), (-1, -4.0), (0, 6.0), (1, -4.0), (2, 1.0)):
         K[rows, (rows + off) % n] += coef
     H = K * (normals @ normals.T) + w_dev * np.eye(n)
-    rhs = -np.sum(normals * (K @ ref), axis=1)
+    rhs = w_dev * target - np.sum(normals * (K @ ref), axis=1)
     fx = np.setdiff1d(np.arange(n), idx)
     rf = rhs[idx] - H[np.ix_(idx, fx)] @ d_base[fx] if len(fx) else rhs[idx]
     try:
@@ -56,7 +56,7 @@ def unconstrained_start(ref, normals, w_dev, idx, d_base):
         return np.zeros(len(idx))
 
 
-def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, timeout=3.0):
+def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, timeout=3.0, target=0.0):
     """→ (d (N,), info dict). info['success']가 False면 결과를 쓰지 않는다(호출 측 판단)."""
     ref = np.asarray(ref, dtype=float)
     normals = np.asarray(normals, dtype=float)
@@ -67,7 +67,7 @@ def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, t
     d_base = np.where(free, 0.0, 0.5 * (lo + hi))
     idx = np.where(free)[0]
     t0 = time.monotonic()
-    J0, _ = objective(np.clip(np.zeros(n), lo, hi), ref, normals, w_dev)
+    J0, _ = objective(np.clip(np.zeros(n), lo, hi), ref, normals, w_dev, target)
     info = {'success': False, 'message': '', 'nit': 0, 'time': 0.0, 'n_free': int(len(idx)),
             'J0': J0, 'J': J0}
     if len(idx) == 0:
@@ -80,14 +80,14 @@ def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, t
         return d
 
     def fun(z):
-        J, g = objective(unpack(z), ref, normals, w_dev)
+        J, g = objective(unpack(z), ref, normals, w_dev, target)
         return J, g[idx]
 
     def cb(_z):
         if time.monotonic() - t0 > timeout:
             raise _Timeout()
 
-    z0 = np.clip(unconstrained_start(ref, normals, w_dev, idx, d_base), lo[idx], hi[idx])
+    z0 = np.clip(unconstrained_start(ref, normals, w_dev, idx, d_base, target), lo[idx], hi[idx])
     try:
         res = minimize(fun, z0, jac=True, method='SLSQP', bounds=list(zip(lo[idx], hi[idx])),
                        options={'maxiter': int(maxiter), 'ftol': float(ftol)}, callback=cb)
@@ -95,7 +95,7 @@ def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, t
         info.update(message=f'시간 초과 ({timeout:.1f} s)', time=time.monotonic() - t0)
         return d_base, info
     d = unpack(np.clip(res.x, lo[idx], hi[idx]))
-    J, _ = objective(d, ref, normals, w_dev)
+    J, _ = objective(d, ref, normals, w_dev, target)
     info.update(success=bool(res.success), message=str(res.message), nit=int(res.nit),
                 time=time.monotonic() - t0, J=J)
     return d, info

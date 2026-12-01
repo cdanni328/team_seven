@@ -1,10 +1,11 @@
 # 출발선에서 저장 코스를 로드하고 정합 후 MAP 추종을 시작한다.
 duct_follower:
   ros__parameters:
-    max_speed: 3.0             # 반응형 최고속도 [m/s]
+    max_speed: 3.0             # Disparity 최고속도 [m/s]
 mode_manager:
   ros__parameters:
     wait_for_repeat: true
+    duct_speed_limit: 3.0     # MAP에서 전환하는 순간에도 적용 [m/s]
     use_repeat: true
     repeat_in_lane: true
 track_slam:

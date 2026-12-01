@@ -108,7 +108,7 @@ def _select_path(path_opt, grid, ref, ref_clear, bp):
     raise BuildError('조향 한계와 여유 거리 조건을 함께 만족하는 경로가 없음')
 
 
-def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams, start_xy=None):
+def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams, start_xy=None, centerline=False):
     info = {}
     t_all = time.monotonic()
 
@@ -147,7 +147,10 @@ def build_repeat_path(lap_xy, p0, grid: GridMap, bp: BuildParams, start_xy=None)
     info['t_corridor'] = time.monotonic() - t
 
     t = time.monotonic()
-    d, oinfo = optimize_offsets(ref, normals, cor['lo'], cor['hi'], bp.w_dev, bp.opt_maxiter, bp.opt_ftol, bp.opt_timeout)
+    target = np.clip((cor['w_left'] - cor['w_right']) / 2, cor['lo'], cor['hi']) if centerline else 0.0
+    weight = max(bp.w_dev, 0.02) if centerline else bp.w_dev
+    d, oinfo = optimize_offsets(ref, normals, cor['lo'], cor['hi'], weight, bp.opt_maxiter,
+                                bp.opt_ftol, bp.opt_timeout, target=target)
     info['opt'] = oinfo
     info['t_optimize'] = time.monotonic() - t
     used_reference = False

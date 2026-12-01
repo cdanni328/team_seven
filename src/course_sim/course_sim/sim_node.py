@@ -1,6 +1,6 @@
 """course_sim: 실차 없이 자율주행 스택을 돌려 보는 간이 시뮬레이터.
 
-입력  /drive (mode_manager 출력), /sim/initialpose (RViz의 초기 자세)
+입력  /drive (mode_manager 출력), /sim/initialpose (RViz의 초기 자세), /sim/add_obstacle (박스 위치)
 출력  TF odom→base_link, base_link→laser(static), /odom, /scan (YDLIDAR처럼 1515빔, 무효=0),
       /lane/left_path, /lane/right_path, /lane/center_path (카메라 구간에서 lane_perception 출력을 흉내)
       /sim/world (MarkerArray: 바닥·파이프·노란 테이프·박스·출발선), /sim/vehicle (차량·궤적·상태 글자)
@@ -15,31 +15,33 @@ import time
 import numpy as np
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import Point, PoseStamped, PoseWithCovarianceStamped, TransformStamped
+from geometry_msgs.msg import Point, PointStamped, PoseStamped, PoseWithCovarianceStamped, TransformStamped
 from nav_msgs.msg import Odometry, Path
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import ColorRGBA, Int32, String
+from std_srvs.srv import Trigger
 from tf2_ros import StaticTransformBroadcaster, TransformBroadcaster
 from visualization_msgs.msg import Marker, MarkerArray
 
 from course_sim.track import Track
 
-# 궤적 색: 반복 경로 = 파랑, 정지 = 빨강, 그 외는 구간(/mode)으로 — 카메라 구간 = 노랑, 덕트 구간 = 초록
+# 궤적과 상태의 색은 mode_manager가 선택한 제어 명령 출처를 따른다.
 COLOR_REPEAT, COLOR_STOP = (0.15, 0.45, 1.0), (1.0, 0.2, 0.2)
 COLOR_LANE, COLOR_DUCT, COLOR_NONE = (1.0, 0.85, 0.0), (0.1, 0.9, 0.3), (0.8, 0.8, 0.8)
 BODY_EDGE = [(x, y) for x in np.linspace(-0.1, 0.4, 6) for y in (-0.15, 0.15)]
 BODY_EDGE += [(0.4, 0.0), (-0.1, 0.0)]
 
 
-def trail_color(source, mode):
-    if source == 'repeat':
-        return COLOR_REPEAT
-    if source == 'stop':
-        return COLOR_STOP
-    return {'LANE': COLOR_LANE, 'DUCT': COLOR_DUCT}.get(mode, COLOR_NONE)
+CONTROLLER_LABELS = {
+    'repeat': ('MAP', COLOR_REPEAT),
+    'duct': ('Disparity', COLOR_DUCT),
+    'lane': ('Camera lane', COLOR_LANE),
+    'stop': ('STOP', COLOR_STOP),
+    'joy_hold': ('JOYSTICK HOLD', COLOR_STOP),
+}
 
 
 def quat_yaw(yaw):
@@ -60,8 +62,15 @@ class Sim(Node):
         super().__init__('course_sim')
         dp = self.declare_parameter
         cam_end = float(dp('cam_end', -1.0).value)
-        self.track = Track(cam_start=float(dp('cam_start', -2.0).value), cam_end=cam_end if cam_end >= 0 else None,
-                           pipe_gap=float(dp('pipe_gap', 0.3).value), box_seed=int(dp('box_seed', -1).value))
+        world_file = str(dp('world_file', '').value)
+        if world_file:
+            from course_sim.mapped_track import MappedTrack
+            self.mapped = MappedTrack(world_file)
+            self.track = self.mapped
+        else:
+            self.mapped = None
+            self.track = Track(cam_start=float(dp('cam_start', -2.0).value), cam_end=cam_end if cam_end >= 0 else None,
+                               pipe_gap=float(dp('pipe_gap', 0.3).value), box_seed=int(dp('box_seed', -1).value))
         self.wheelbase = float(dp('wheelbase', 0.33).value)
         self.max_steer = float(dp('max_steer', 0.4).value)
         self.speed_tau = float(dp('speed_tau', 0.2).value)
@@ -75,8 +84,24 @@ class Sim(Node):
         self.waiting_for_pose = bool(dp('wait_for_pose', False).value)
         self.pose_locked = False
 
-        self.grid, self.gx0, self.gy0, self.gres = self.track.occupancy()
+        self.base_grid, self.gx0, self.gy0, self.gres = self.track.occupancy()
+        self.grid = self.base_grid.copy()
+        self.added_boxes = []
+        self.obstacle_size = float(dp('obstacle_size', 0.20).value)
+        if not math.isfinite(self.obstacle_size) or self.obstacle_size <= 0.0:
+            raise ValueError('obstacle_size는 양수여야 합니다.')
+        coordinates = str(dp('obstacles', '').value).strip()
+        if coordinates:
+            for pair in coordinates.split(';'):
+                box_x, box_y = map(float, pair.split(','))
+                self.place_obstacle(box_x, box_y)
         x, y, h = self.track.offset_point(self.start_s, 0.0)
+        world_start = str(dp('world_start', 'recorded').value)
+        if world_start not in ('recorded', 'path'):
+            raise ValueError('world_start must be recorded or path')
+        if self.mapped and self.start_s == 0.0 and world_start == 'recorded':
+            x, y, h = self.mapped.start_pose
+            self.start_s = float(self.track.project(x, y)[0])
         self.x, self.y, self.yaw = x, y, h                     # 실제 위치 (world)
         self.ox, self.oy, self.oyaw = x, y, h                  # odom 적분 (오차 포함)
         self.v = self.steer = self.cmd_v = self.cmd_s = 0.0
@@ -104,6 +129,8 @@ class Sim(Node):
         self.static_tf.sendTransform(st)
 
         self.create_subscription(PoseWithCovarianceStamped, '/sim/initialpose', self.on_initial_pose, 10)
+        self.create_subscription(PointStamped, '/sim/add_obstacle', self.on_add_obstacle, 10)
+        self.create_service(Trigger, '/sim/clear_obstacles', self.on_clear_obstacles)
         command_topic = '/teleop' if dp('profile', 'repeat').value == 'mapping' else '/drive'
         self.create_subscription(AckermannDriveStamped, command_topic, self.on_drive, 10)
         self.create_subscription(String, '/source', lambda m: setattr(self, 'source', m.data), 10)
@@ -125,9 +152,12 @@ class Sim(Node):
         self.rng = np.random.default_rng(0)
         self.world_markers = self.make_world_markers()
         # 노란 테이프·중심선 점 (world), 카메라가 보는 범위만 골라 차 기준으로 바꿔 발행
-        lane_s = np.concatenate([np.arange(a, b, 0.05) for a, b in self.track.lane_ranges()])
-        self.lane_world = [np.array([self.track.offset_point(si, d)[:2] for si in lane_s])
-                           for d in (self.track.half_w, -self.track.half_w, 0.0)]
+        if self.mapped:
+            self.lane_world = self.mapped.lane_world
+        else:
+            lane_s = np.concatenate([np.arange(a, b, 0.05) for a, b in self.track.lane_ranges()])
+            self.lane_world = [np.array([self.track.offset_point(si, d)[:2] for si in lane_s])
+                               for d in (self.track.half_w, -self.track.half_w, 0.0)]
 
         self.create_timer(0.01, self.physics)
         self.create_timer(0.05, self.scan)
@@ -136,12 +166,16 @@ class Sim(Node):
         self.create_timer(2.0, lambda: self.pub_world.publish(self.world_markers))
         self.create_timer(5.0, self.report)
         self.pub_world.publish(self.world_markers)
-        boxes = ', '.join(f's={s:.1f} m {"안쪽" if d > 0 else "바깥쪽"}' for s, d in self.track.boxes)
-        tr = self.track
-        self.get_logger().info(
-            f'course_sim 시작: 트랙 길이 {tr.L:.1f} m, 카메라 구간 s {tr.cam_start:.1f}~{tr.cam_end:.1f} m '
-            f'({tr.cam_len:.1f} m, {100 * tr.cam_len / tr.L:.0f}%, 커브 포함), 테이프-파이프 간격 {tr.gap} m, '
-            f'박스 [{boxes}], odom 오차 배율 {self.odom_scale} / 자이로 {self.gyro_bias} rad/s')
+        if self.mapped:
+            self.get_logger().info(f'저장 지도 시뮬레이션: {world_file}, 경로 {self.track.L:.2f} m, '
+                                   f'시작 위치 ({x:.2f}, {y:.2f}), 방향 {math.degrees(h):.1f}°')
+        else:
+            boxes = ', '.join(f's={s:.1f} m {"안쪽" if d > 0 else "바깥쪽"}' for s, d in self.track.boxes)
+            tr = self.track
+            self.get_logger().info(
+                f'course_sim 시작: 트랙 길이 {tr.L:.1f} m, 카메라 구간 s {tr.cam_start:.1f}~{tr.cam_end:.1f} m '
+                f'({tr.cam_len:.1f} m, {100 * tr.cam_len / tr.L:.0f}%, 커브 포함), 테이프-파이프 간격 {tr.gap} m, '
+                f'박스 [{boxes}], odom 오차 배율 {self.odom_scale} / 자이로 {self.gyro_bias} rad/s')
         if self.waiting_for_pose:
             self.get_logger().info('초기 자세 대기 중. rviz_world의 2D Pose Estimate로 위치와 방향을 지정하세요.')
 
@@ -154,6 +188,47 @@ class Sim(Node):
         out = np.zeros(len(xy), dtype=bool)
         out[ok] = self.grid[r[ok], c[ok]]
         return out
+
+    def place_obstacle(self, x, y):
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError('박스 좌표는 유한해야 합니다.')
+        # Include each cell intersected by the box, even if its center falls
+        # outside the box. Both LiDAR raycasts and body checks use this grid.
+        half = self.obstacle_size / 2.0
+        left = math.floor((x - half - self.gx0) / self.gres)
+        right = math.ceil((x + half - self.gx0) / self.gres)
+        bottom = math.floor((y - half - self.gy0) / self.gres)
+        top = math.ceil((y + half - self.gy0) / self.gres)
+        if not (0 <= left < right <= self.grid.shape[1] and 0 <= bottom < top <= self.grid.shape[0]):
+            raise ValueError('박스 전체가 시뮬레이션 지도 범위 안에 있어야 합니다.')
+        self.grid[bottom:top, left:right] = True
+        self.added_boxes.append((x, y))
+
+    def on_add_obstacle(self, msg):
+        if msg.header.frame_id != 'world':
+            self.get_logger().warn('RViz world 창의 Publish Point로 위치를 지정하세요.')
+            return
+        x, y = msg.point.x, msg.point.y
+        try:
+            self.place_obstacle(x, y)
+        except ValueError as exc:
+            self.get_logger().warn(str(exc))
+            return
+        self.publish_world()
+        self.get_logger().info(f'박스 추가 ({x:.2f}, {y:.2f}) m, 한 변 {self.obstacle_size:.2f} m')
+
+    def on_clear_obstacles(self, request, response):
+        self.grid[:] = self.base_grid
+        count = len(self.added_boxes)
+        self.added_boxes.clear()
+        self.publish_world()
+        response.success = True
+        response.message = f'추가한 박스 {count}개 제거'
+        return response
+
+    def publish_world(self):
+        self.world_markers = self.make_world_markers()
+        self.pub_world.publish(self.world_markers)
 
     # ------------------------------------------------------------------ 입력·물리
     def on_initial_pose(self, msg):
@@ -174,8 +249,10 @@ class Sim(Node):
         qx, qy, qz, qw = q.x / norm, q.y / norm, q.z / norm, q.w / norm
         yaw = math.atan2(2.0 * (qw * qz + qx * qy), 1.0 - 2.0 * (qy * qy + qz * qz))
         pts = body_points(x, y, yaw)
-        _, side = self.track.project(pts[:, 0], pts[:, 1])
-        if np.any(np.abs(side) > self.track.half_w) or self.occupied(pts).any():
+        stations, side = self.track.project(pts[:, 0], pts[:, 1])
+        outside = (self.mapped.crosses_lane(stations, side, 0.) if self.mapped else
+                   np.abs(side) > self.track.half_w)
+        if np.any(outside) or self.occupied(pts).any():
             self.get_logger().warn('차량이 트랙 안에 들어가고 벽이나 박스와 겹치지 않는 초기 자세를 지정하세요.')
             return
 
@@ -188,8 +265,7 @@ class Sim(Node):
         self.prev_gate_s = None
         self.trail.clear()
         self.t0 = time.monotonic()
-        self.world_markers = self.make_world_markers()
-        self.pub_world.publish(self.world_markers)
+        self.publish_world()
         # 첫 스캔 전에 선택한 자세의 odom과 TF를 발행한다.
         self.publish_odometry(0.0, 0.0)
         self.pose_locked = True
@@ -231,7 +307,9 @@ class Sim(Node):
         self.colliding = hit
 
         sc, d = self.track.project(np.array([self.x]), np.array([self.y]))
-        if self.track.in_camera(sc[0]) and abs(d[0]) > self.track.half_w - 0.15:
+        departed = (self.mapped.crosses_lane(sc[0], d[0], 0.15) if self.mapped else
+                    self.track.in_camera(sc[0]) and abs(d[0]) > self.track.half_w - 0.15)
+        if departed:
             if not getattr(self, '_departing', False):
                 self.departures += 1
                 self.get_logger().warn(f'차선 이탈 #{self.departures} 위치 ({self.x:.2f}, {self.y:.2f})')
@@ -244,7 +322,7 @@ class Sim(Node):
             self.lap_t0 = time.monotonic()
             self.dist_since_gate = 0.0
         progress = (sc[0] - self.start_s + self.track.L / 2) % self.track.L - self.track.L / 2
-        gate = progress if abs(progress) < 1.0 and abs(d[0]) <= self.track.half_w else None
+        gate = progress if abs(progress) < 1.0 and abs(d[0]) <= (1.0 if self.mapped else self.track.half_w) else None
         if gate is not None and self.prev_gate_s is not None and self.prev_gate_s < 0.0 <= gate:
             if self.lap_t0 is not None and self.dist_since_gate > 10.0:
                 t_now = time.monotonic()
@@ -255,7 +333,8 @@ class Sim(Node):
             self.dist_since_gate = 0.0
         self.prev_gate_s = gate
         if not self.trail or math.hypot(self.x - self.trail[-1][0], self.y - self.trail[-1][1]) > 0.05:
-            self.trail.append((self.x, self.y, trail_color(self.source, self.mode)))
+            _, rgb = CONTROLLER_LABELS.get(self.source, ('Waiting', COLOR_NONE))
+            self.trail.append((self.x, self.y, rgb))
             if len(self.trail) > 6000:
                 self.trail = self.trail[-6000:]
 
@@ -339,6 +418,43 @@ class Sim(Node):
             m.ns, m.id, m.type, m.action = ns, mid, mtype, Marker.ADD
             m.pose.orientation.w = 1.0
             return m
+
+        boxes = base('added_obstacles', 0, Marker.CUBE_LIST)
+        boxes.scale.x = boxes.scale.y = boxes.scale.z = self.obstacle_size
+        boxes.color = color(1.0, 0.45, 0.12)
+        boxes.points = [Point(x=x, y=y, z=self.obstacle_size / 2.0) for x, y in self.added_boxes]
+        boxes.action = Marker.ADD if boxes.points else Marker.DELETE
+        ma.markers.append(boxes)
+
+        if self.mapped:
+            # Publish Point needs a surface to pick in the world window.
+            floor = base('floor', 0, Marker.CUBE)
+            floor.scale.x = self.grid.shape[1] * self.gres
+            floor.scale.y = self.grid.shape[0] * self.gres
+            floor.scale.z = 0.01
+            floor.pose.position.x = float(self.gx0 + floor.scale.x / 2.0)
+            floor.pose.position.y = float(self.gy0 + floor.scale.y / 2.0)
+            floor.pose.position.z = -0.015
+            floor.color = color(0.28, 0.28, 0.30)
+            ma.markers.append(floor)
+            rows, cols = np.nonzero(self.base_grid)
+            walls = self.mapped.origin + (np.column_stack((cols, rows)) + 0.5) * self.gres
+            for name, points, col, height in (
+                    ('mapped_walls', walls, color(.65, .65, .68), .12),
+                    ('mapped_lanes', np.vstack(self.mapped.lane_world[:2]), color(1., .85, .05), .006)):
+                marker = base(name, 0, Marker.CUBE_LIST)
+                marker.scale.x = marker.scale.y = self.gres
+                marker.scale.z = height
+                marker.color = col
+                marker.points = [Point(x=x, y=y, z=height / 2) for x, y in points]
+                ma.markers.append(marker)
+            gate = base('start_line', 0, Marker.LINE_LIST)
+            gate.scale.x, gate.color = .04, color(1., 1., 1.)
+            for side in (-.4, .4):
+                x, y, _ = tr.offset_point(self.start_s, side)
+                gate.points.append(Point(x=x, y=y, z=.01))
+            ma.markers.append(gate)
+            return ma
 
         floor = base('floor', 0, Marker.CUBE)
         floor.pose.position.z = -0.01
@@ -445,7 +561,7 @@ class Sim(Node):
         lidar.color = color(0.1, 0.1, 0.1)
         ma.markers.append(lidar)
 
-        # 궤적: 파랑 = 반복 경로, 노랑 = 카메라 구간, 초록 = 덕트 구간 (반응형), 빨강 = 정지
+        # 궤적: 파랑 MAP, 초록 Disparity, 노랑 카메라 차선 제어, 빨강 정지
         trail = base('trail', 0, Marker.LINE_STRIP)
         trail.scale.x = 0.03
         for x, y, col in self.trail:
@@ -457,9 +573,10 @@ class Sim(Node):
         txt = base('status', 0, Marker.TEXT_VIEW_FACING)
         txt.pose.position.z = 1.2
         txt.scale.z = 0.35
-        txt.color = color(1.0, 1.0, 1.0)
+        controller, rgb = CONTROLLER_LABELS.get(self.source, ('Waiting', COLOR_NONE))
+        txt.color = color(*rgb)
         laps = ' / '.join(f'{t:.1f}s' for t in self.lap_times) or '-'
-        txt.text = (f'mode: {self.mode or "-"}  source: {self.source or "-"}   lap_planner: {self.lap_planner_state or "-"} (laps {self.lap_count_planner})\n'
+        txt.text = (f'controller: {controller}   section: {self.mode or "-"}   lap_planner: {self.lap_planner_state or "-"} (laps {self.lap_count_planner})\n'
                     f'lap times: {laps}   speed {self.v:.2f} m/s\n'
                     f'collisions: {self.collisions}   lane departures: {self.departures}')
         if self.waiting_for_pose:
@@ -469,7 +586,7 @@ class Sim(Node):
         legend.pose.position.z, legend.pose.position.y = 0.6, -0.8
         legend.scale.z = 0.22
         legend.color = color(0.85, 0.85, 0.85)
-        legend.text = 'trail: yellow = camera section / green = duct (reactive) / blue = repeat path'
+        legend.text = 'Trail: blue MAP / green Disparity / yellow camera lane / red stop'
         ma.markers.append(legend)
         self.pub_vehicle.publish(ma)
 
