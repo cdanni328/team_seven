@@ -55,6 +55,10 @@ class LanePerception(Node):
         self.roi_top_ratio = float(dp('roi_top_ratio', 0.45).value)
         hsv = {k: int(dp(k, v).value) for k, v in
                (('h_min', 18), ('h_max', 35), ('s_min', 80), ('s_max', 255), ('v_min', 80), ('v_max', 255))}
+        yolo = {'model': str(dp('yolo_model', '~/lane_yolo/lane_v2_fp16.engine').value),
+                'conf': float(dp('yolo_conf', 0.25).value),
+                'iou': float(dp('yolo_iou', 0.5).value),
+                'imgsz': int(dp('yolo_imgsz', 480).value)}
         homography_file = str(dp('homography_file', 'config/bev_homography.yaml').value)
         self.stride = max(1, int(dp('pixel_stride', 2).value))
         lp = LaneParams(
@@ -73,8 +77,8 @@ class LanePerception(Node):
             self.debug_period = 1.0 / rate
 
         try:
-            self.backend = make_backend(backend_name, **hsv)
-        except NotImplementedError as e:
+            self.backend = make_backend(backend_name, yolo=yolo, **hsv)
+        except (NotImplementedError, FileNotFoundError) as e:
             self.get_logger().error(str(e))
             raise
         self.det = LaneDetector(lp)

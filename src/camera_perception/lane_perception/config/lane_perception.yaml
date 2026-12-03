@@ -5,7 +5,11 @@ lane_perception:
   ros__parameters:
     image_topic: /camera/image_raw
     camera_info_topic: /camera/camera_info   # bev_homography.yaml이 rectified: true면 이 K, D로 왜곡 보정
-    mask_backend: hsv          # hsv / yolo (yolo는 구현명세서 6.2, P7 단계)
+    mask_backend: hsv          # hsv / yolo (yolo는 구현명세서 6.2)
+    yolo_model: ~/lane_yolo/lane_v2_fp16.engine   # 젯슨 TensorRT 엔진 (git에 없음, 드라이브 lane_runs/v2에서 만듦)
+    yolo_conf: 0.25            # 이 점수 미만 검출은 버림
+    yolo_iou: 0.5              # 겹친 검출 정리(NMS) 기준
+    yolo_imgsz: 480            # 학습·엔진 입력 크기와 같아야 함
     process_width: 640         # 처리 해상도 가로 [px] (비율 유지). bev_homography.yaml과 같아야 함
     roi_top_ratio: 0.37        # 화면 위에서 이 비율 아래부터 사용. 2026-12-01 BEV 보정 기준 위쪽 경계 = 정면 약 3.0 m
                                # (화면 맨 아래 = 정면 약 0.65 m). 카메라 각도·crop·BEV를 바꾸면 시작 로그의 'ROI 위쪽 경계'로 다시 맞춘다
