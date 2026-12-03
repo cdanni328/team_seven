@@ -10,6 +10,10 @@ mode_manager:
     duct_speed_limit: 1.5     # MAP에서 전환하는 순간에도 적용 [m/s]. duct_follower.max_speed와 같게
     use_repeat: true
     repeat_in_lane: true
+    # 출발점 근처에 피할 수 없는 장애물이 있어 MAP이 준비되지 않으면 3 s 뒤 Disparity로 출발
+    start_wait_timeout: 3.0
+    # 정면 장애물로 1 s 넘게 멈추면 뒤가 빈 경우 0.35 m 후진 후 다시 시도 (첫 코너 정지 교착 대응)
+    recovery_wait: 1.0
 track_slam:
   ros__parameters:
     separate_sensor_layers: true

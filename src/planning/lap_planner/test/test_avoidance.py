@@ -39,3 +39,88 @@ def test_sqp_detour_rejoins_and_rejects_blocked_corridor():
             assert planner.detour is None
         else:
             assert result is None
+
+
+def _circle_planner(width=1.):
+    resolution = 0.05
+    x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
+                       -6 + (np.arange(240) + 0.5) * resolution)
+    grid = GridMap((abs(np.hypot(x, y) - 4.) > width) * 100, resolution, -6., -6.)
+    angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
+    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, 1.5))
+    return base, LocalAvoidance(base, grid, BuildParams())
+
+
+def _box(center):
+    return center + np.array([[u, v] for u in np.linspace(-0.10, 0.10, 8) for v in (-0.10, 0.10)])
+
+
+def test_far_obstacle_keeps_base_route_while_planning():
+    base, planner = _circle_planner()
+    xy = base.point_at(0.)
+    try:
+        # 물체가 commit_distance(2.0 m)보다 멀면 계획이 끝나기 전에도 원래 경로를 계속 쓴다.
+        assert planner.update(0., xy, _box(base.point_at(3.0))) is base
+        planner.future.result()
+        # 가까운 물체는 회피 경로가 검증될 때까지 기다린다.
+        planner.reset()
+        assert planner.update(1., xy, _box(base.point_at(1.5))) is None
+    finally:
+        planner.close()
+
+
+def test_detour_starts_near_obstacle_not_at_vehicle():
+    base, planner = _circle_planner()
+    try:
+        points = _box(base.point_at(3.2))
+        distance, indices = planner.tree.query(points)
+        ahead = base.s[indices] % base.L
+        path, *_ = planner.plan(0., points, indices, ahead, distance < 0.25)
+        moved = np.linalg.norm(path - base.P, axis=1) > 1e-6
+        # 가장 가까운 물체(약 3.1 m)보다 가장 긴 lead 앞에서부터만 움직인다 (차 바로 앞은 그대로).
+        assert base.s[moved].min() >= 3.1 - max(planner.leads) - 0.1
+    finally:
+        planner.close()
+
+
+def test_route_switches_keep_tracking_state():
+    base, planner = _circle_planner()
+    try:
+        base.active, base.healthy_since, base.last_xy = True, 1.0, (4.0, 0.0)
+        points = _box(base.point_at(3.0))
+        xy = base.point_at(0.)
+        planner.update(0., xy, points)
+        planner.future.result()
+        planner.retry_after = 0.
+        detour = planner.update(0.5, xy, points)
+        assert detour is planner.detour and detour is not base
+        assert detour.active and detour.healthy_since == 1.0      # 적용할 때 재진입 대기 없음
+        exit_xy = base.point_at(planner.entry_s + planner.exit_distance + 0.2)
+        detour.last_xy = tuple(exit_xy)
+        assert planner.update(5., exit_xy, np.empty((0, 2))) is base
+        assert base.active and base.last_xy == tuple(exit_xy)     # 복귀할 때도 이어 간다
+    finally:
+        planner.close()
+
+
+def test_narrow_unchanged_route_before_obstacle_does_not_block_detour():
+    # 차와 물체 사이의 원래 경로가 margin(0.25)보다 벽에 가까워도(경로 생성이 좁은 곳에서 허용) 회피는 가능해야 한다.
+    resolution = 0.05
+    x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
+                       -6 + (np.arange(240) + 0.5) * resolution)
+    radii, theta = np.hypot(x, y), np.arctan2(y, x)
+    walls = abs(radii - 4.) > 1.
+    walls |= (abs(radii - 4.2) < 0.03) & (theta > 0.15) & (theta < 0.30)    # s 0.6~1.2 m에 0.2 m 옆 벽
+    angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
+    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, 1.5))
+    grid = GridMap(walls * 100, resolution, -6., -6.)
+    assert grid.clearance(base.point_at(0.9)[None])[0] < 0.25
+    planner = LocalAvoidance(base, grid, BuildParams())
+    try:
+        points = _box(base.point_at(3.2))
+        distance, indices = planner.tree.query(points)
+        result = planner.plan(0., points, indices, base.s[indices] % base.L, distance < 0.25)
+        assert result is not None
+        np.testing.assert_allclose(result[0][base.s < 1.3], base.P[base.s < 1.3])
+    finally:
+        planner.close()

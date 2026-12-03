@@ -22,6 +22,7 @@ CONTROLLER_LABELS = {
     'duct': ('Disparity', (0.25, 1.0, 0.50)),
     'lane': ('Camera lane', (1.0, 0.85, 0.20)),
     'stop': ('STOP', (1.0, 0.35, 0.30)),
+    'recover': ('REVERSE', (1.0, 0.45, 0.90)),
     'joy_hold': ('JOYSTICK HOLD', (1.0, 0.60, 0.25)),
 }
 
@@ -33,7 +34,8 @@ class ModeManager(Node):
         kw = {}
         for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz',
-                  'duct_speed_limit']:
+                  'duct_speed_limit', 'start_wait_timeout', 'recovery_wait', 'recovery_speed', 'recovery_distance',
+                  'recovery_timeout', 'rear_offset', 'rear_margin', 'rear_half_width']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
         for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only']:
@@ -57,6 +59,7 @@ class ModeManager(Node):
         self.lane, self.lane_t = None, -1e9
         self.repeat, self.repeat_t = None, -1e9
         self.speed_limit, self.speed_limit_t = 0.0, -1e9
+        self.localized_t = -1e9
         self.create_subscription(LaserScan, self.declare_parameter('scan_topic', '/scan').value,
                                  self.on_scan, qos_profile_sensor_data)
         self.create_subscription(AckermannDriveStamped, '/duct/drive', self.on_duct, 10)
@@ -67,6 +70,9 @@ class ModeManager(Node):
         self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
         if self.p.wait_for_repeat:
             self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
+        if self.p.start_wait_timeout > 0:
+            # 출발 대기 해제는 지도 위치 추정이 정상일 때만 (위치를 못 잡아 MAP이 없는 경우와 구분)
+            self.create_subscription(Bool, '/track_slam/localization_ok', self.on_localization, 10)
         if self.require_speed_limit:
             self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
         if self.require_joystick:
@@ -94,6 +100,10 @@ class ModeManager(Node):
 
     def on_joy_mode(self, msg):
         self.joy_mode, self.joy_mode_t = str(msg.data).lower(), time.monotonic()
+
+    def on_localization(self, msg):
+        if msg.data:
+            self.localized_t = time.monotonic()
 
     def on_speed_limit(self, msg):
         self.speed_limit, self.speed_limit_t = max(0.0, float(msg.data)), time.monotonic()
@@ -130,8 +140,7 @@ class ModeManager(Node):
         if self.require_joystick:
             age = now - self.joy_mode_t
             armed = joystick_armed(self.joy_mode, age, self.joy_timeout)
-            if not armed:
-                limit = 0.0          # 즉시 정지. 다시 허용되면 0부터 accel로 가속
+            # 허용되지 않으면 logic이 즉시 정지시킨다. 다시 허용되면 0부터 accel로 가속
             if armed != self.last_armed:
                 why = ('조이스틱 신호 없음' if age >= self.joy_timeout else f'조이스틱 {str(self.joy_mode).upper()}')
                 if armed:
@@ -139,7 +148,10 @@ class ModeManager(Node):
                 else:
                     self.get_logger().warn(f'■ 자율주행 정지: {why}')
                 self.last_armed = armed
-        v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit)
+        localized = now - self.localized_t < 0.5
+        v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit, armed=armed, localized=localized)
+        if self.logic.notice:
+            self.get_logger().warn(f'{self.logic.notice}  ({now - self.t0:.1f}초)')
         out = AckermannDriveStamped()
         out.header.stamp = self.get_clock().now().to_msg()
         out.header.frame_id = 'base_link'

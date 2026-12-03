@@ -29,3 +29,16 @@ mode_manager:
     repeat_in_lane: false     # repeat 프로파일에서 켜 전 구간 반복 경로 추종
     repeat_trust: 0.25        # /repeat/active=true를 믿는 시간 [s]
     lane_mode_command: duct   # 전 구간에서 공통 융합 스캔 명령을 선택
+    # 출발 대기 해제 [s] (0 = 끔): wait_for_repeat에서 위치 추정은 정상이고 정면도 비었는데 MAP이
+    # 이 시간 동안 준비되지 않으면(출발점 앞의 피할 수 없는 장애물 등) 반응형 명령으로 출발한다.
+    start_wait_timeout: 0.0
+    # 후진 복구 (recovery_wait 0 = 끔): 정면 속도 상한 0으로 멈춘 채 recovery_wait 초가 지나고 뒤가 비면
+    # recovery_speed로 recovery_distance만큼 곧게 후진한다. 차 뒤끝(LiDAR에서 rear_offset) 뒤 rear_margin,
+    # 좌우 rear_half_width 안에 반사점이 있으면 후진하지 않거나 멈춘다.
+    recovery_wait: 0.0        # [s]
+    recovery_speed: 0.4       # [m/s]
+    recovery_distance: 0.35   # [m]
+    recovery_timeout: 3.0     # [s]
+    rear_offset: 0.40         # [m] 실측 (LiDAR → 차 뒤끝)
+    rear_margin: 0.30         # [m]
+    rear_half_width: 0.20     # [m]

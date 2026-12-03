@@ -194,3 +194,46 @@ def test_disparity_cap_applies_on_first_cycle_after_fast_map():
     speed, *_ = mode.step(0., DUCT_SCAN, (3., 0.), None, (4.5, 0.), 6.)
     assert mode.source == 'duct'
     assert speed == 3.0
+
+
+REAR_WALL = ([0.6 if abs(abs(-math.pi + i * 2 * math.pi / N) - math.pi) < 0.2 else 8.0 for i in range(N)],
+             -math.pi, 2 * math.pi / N)      # 바로 뒤 0.6 m에 벽 (차 뒤끝 0.40 + 0.30 안)
+
+
+def test_start_wait_releases_only_when_localized_and_front_clear():
+    lg = ModeLogic(Params(wait_for_repeat=True, use_repeat=True, repeat_in_lane=True, start_wait_timeout=1.0))
+    t = 0.
+    for _ in range(80):                     # 2 s 동안 위치 추정 안 됨 → 계속 정지
+        t += DT
+        v, *_ = lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 5.0, localized=False)
+    assert v == 0. and lg.source == 'stop'
+    for _ in range(30):                     # 정면 막힘(상한 0)도 대기 시간에 넣지 않음
+        t += DT
+        lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 0.0)
+    assert lg.source == 'stop' and not lg.start_released
+    for _ in range(50):
+        t += DT
+        v, *_ = lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 5.0)
+    assert lg.start_released and lg.source == 'duct' and v > 0.
+
+
+def test_recovery_reverses_after_front_stop_and_respects_rear():
+    def blocked(lg, scan, seconds, t=0.):
+        for _ in range(int(seconds / DT)):
+            t += DT
+            v, *_ = lg.step(t, scan, DUCT_CMD, LANE_CMD, None, 0.0)
+        return t, v
+    lg = ModeLogic(Params(recovery_wait=1.0))
+    t, v = blocked(lg, OPEN_SCAN, 1.5)
+    assert lg.recovering and lg.source == 'recover' and v < 0.
+    t, v = blocked(lg, OPEN_SCAN, 3.0, t)   # 0.35 m 후진 뒤 끝남
+    assert not lg.recovering and lg.recover_dist >= lg.p.recovery_distance
+    lg = ModeLogic(Params(recovery_wait=1.0))
+    _, v = blocked(lg, REAR_WALL, 2.0)      # 뒤에 벽이 있으면 후진하지 않음
+    assert not lg.recovering and lg.source == 'stop' and v == 0.
+    lg = ModeLogic(Params(recovery_wait=1.0))
+    t = 0.
+    for _ in range(80):                     # 조이스틱이 허용하지 않으면 후진하지 않음
+        t += DT
+        lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 0.0, armed=False)
+    assert not lg.recovering and lg.speed == 0.
