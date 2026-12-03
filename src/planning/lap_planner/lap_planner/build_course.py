@@ -75,6 +75,19 @@ def load_params(args):
     return params, sources
 
 
+def lane_distance(path, lane_xy, ds=0.02):
+    """닫힌 경로를 ds 간격으로 본 저장 차선 점까지의 최소 거리 → (거리, 그 경로 위치) 또는 차선이 없으면 None."""
+    from scipy.spatial import cKDTree
+    from lap_planner.reference import resample_closed
+    lanes = np.asarray(lane_xy, dtype=float).reshape(-1, 2)
+    if not len(lanes):
+        return None
+    dense, _ = resample_closed(np.asarray(path, dtype=float), ds)
+    dist, _ = cKDTree(lanes).query(dense)
+    k = int(np.argmin(dist))
+    return float(dist[k]), dense[k]
+
+
 def main(argv=None):
     ws = workspace_root()
     ap = argparse.ArgumentParser(description='저장된 지도로 주행 경로·목표 속도를 다시 만든다')
@@ -138,6 +151,16 @@ def main(argv=None):
     print(f'경로 생성: {i["t_total"]:.1f} s ({"기준선 사용 (최적화 실패)" if i["used_reference"] else "SLSQP"}), '
           f'바퀴 길이 {i["lap_length"]:.1f} m, 최소 여유 {i["min_clearance"]:.3f} m, '
           f'최대 곡률 {i["max_curvature"]:.2f} 1/m, 속도 {i["v_min"]:.2f}~{i["v_max"]:.2f} m/s')
+    # premapped 추종기는 카메라 차선 경계와 lane_check_margin보다 가까워지면 MAP을 해제한다.
+    # 저장된 차선 점까지의 거리로 미리 확인해, 처음부터 해제될 구간을 알려 준다.
+    lane_check = float(params.get('lane_check_margin', bp.car_half_width + 0.05))
+    lane_gap = lane_distance(res.path, course.lane_xy)
+    if lane_gap is not None:
+        print(f'  경로-차선 최소 거리 {lane_gap[0]:.3f} m (위치 {lane_gap[1][0]:.2f}, {lane_gap[1][1]:.2f}), '
+              f'추종기 차선 여유 기준 {lane_check:.2f} m')
+        if lane_gap[0] < lane_check:
+            print(f'경고: 경로가 차선 여유 기준({lane_check:.2f} m)보다 차선에 가깝습니다. 그 구간에서 MAP이 해제됩니다 '
+                  '(safety_margin을 키우거나 lane_check_margin을 확인)')
     if i['used_reference'] and not args.allow_reference:
         print('저장하지 않음: 최적화가 실패해 기준선을 썼습니다. 그대로 쓰려면 --allow-reference, '
               '또는 --set opt_timeout=120 등으로 다시 시도하세요')

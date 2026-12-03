@@ -83,12 +83,15 @@ class LapPlanner(Node):
         self.rate_hz = f('rate_hz', 40.0)
         self.map_wait = f('map_wait', 2.5)
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
+        self.localization_max_age = f('localization_max_age', 0.5)
+        self.scan_max_age = f('scan_max_age', 0.5)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
         self.bp = build_params_from(f)
         self.tp = TrackerParams(
             wheelbase=self.bp.wheelbase, max_steer=self.bp.max_steer, predict_t=f('predict_t', 0.1),
             q_l1=f('q_l1', 0.5), m_l1=f('m_l1', 0.3), l1_min=f('l1_min', 0.5), l1_max=f('l1_max', 2.0),
-            car_half_width=self.bp.car_half_width, lane_margin=self.bp.margin,
+            car_half_width=self.bp.car_half_width,
+            lane_margin=f('lane_check_margin', self.bp.car_half_width + 0.05),
             tf_max_age=f('tf_max_age', 0.2), max_lateral=f('max_lateral', 0.30),
             max_heading_deg=f('max_heading_deg', 35.0), max_jump=f('max_jump', 0.30),
             reengage_time=f('reengage_time', 1.0), reengage_lateral=f('reengage_lateral', 0.15),
@@ -471,7 +474,8 @@ class LapPlanner(Node):
         st = self.fsm.state
         if st == REPEAT and self.tracker is not None:
             pose_usable = (self.localization_ok and self.localization_stamp is not None
-                           and 0 <= (now_ros - self.localization_stamp).nanoseconds < 300_000_000)
+                           and 0 <= (now_ros - self.localization_stamp).nanoseconds * 1e-9
+                           < self.localization_max_age)
             if pose is None or not pose_usable:
                 tracker = self.selected_tracker or self.tracker
                 tracker.active = False
@@ -486,7 +490,8 @@ class LapPlanner(Node):
                 tracker = self.tracker
                 if self.avoidance is not None:
                     scan = self.scan_xy if (self.scan_stamp is not None
-                            and 0 <= (now_ros - self.scan_stamp).nanoseconds < 250_000_000) else None
+                            and 0 <= (now_ros - self.scan_stamp).nanoseconds * 1e-9
+                            < self.scan_max_age) else None
                     tracker = self.avoidance.update(now, (x, y), scan)
                     if tracker is None:
                         if self.selected_tracker is not None:

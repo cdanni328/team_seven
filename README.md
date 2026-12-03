@@ -33,7 +33,7 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
    ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=true
    ```
 
-   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서는 `/source=repeat`로 MAP 제어기를 사용한다. 지도에 없던 장애물이 경로와 겹치면 좌우 우회를 SLSQP로 계산한다. 지도 여유, 장애물과의 거리, 조향 한계를 통과한 경로를 추종하고 센터라인으로 복귀한다. 첫 MAP 출발 후 추종 명령이 해제되면 융합 스캔을 사용하는 disparity가 최고 3.0 m/s로 주행하고, MAP 조건이 회복되면 복귀한다. 전방 안전 속도 상한과 조이스틱 정지 조건이 주행에 우선한다. RViz의 차량 옆 **Current controller**에 MAP, Disparity, STOP과 속도 명령이 표시된다.
+   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서는 `/source=repeat`로 MAP 제어기를 사용한다. 지도에 없던 장애물이 경로와 겹치면 좌우 우회를 SLSQP로 계산한다. 지도 여유, 장애물과의 거리, 조향 한계를 통과한 경로를 추종하고 센터라인으로 복귀한다. 첫 MAP 출발 후 추종 명령이 해제되면 융합 스캔을 사용하는 disparity가 최고 1.5 m/s(저장 코스 목표 속도와 같게)로 주행하고, MAP 조건이 회복되면 복귀한다. 전방 안전 속도 상한과 조이스틱 정지 조건이 주행에 우선한다. RViz의 차량 옆 **Current controller**에 MAP, Disparity, STOP과 속도 명령이 표시된다.
 
    위치 추정을 잃으면 RViz의 지도 화면에서 **2D Pose Estimate**를 선택한다. 지도에서 차량의 실제 위치를 클릭하고 차가 향하는 방향으로 드래그한다. `track_slam`이 이후 센서 관측 두 번에서 정합을 확인하면 MAP 추종이 다시 가능해진다. 시뮬레이션에서는 `rviz_vehicle` 창에서 위치 추정을 보정한다. `rviz_world`의 같은 도구는 시뮬레이터의 출발 자세를 지정한다.
 
