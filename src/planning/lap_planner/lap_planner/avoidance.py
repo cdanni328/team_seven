@@ -40,7 +40,8 @@ class LocalAvoidance:
     """
 
     def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2),
-                 accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3):
+                 accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
+                 obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
@@ -49,7 +50,15 @@ class LocalAvoidance:
         어느 위치에서도 회피 경로를 만들지 못했다.
         detour_speed: 회피 구간 최고속도 [m/s].
         detour_l1: 회피 경로 추종의 L1 전방 주시 거리 기본값·최솟값 [m]. 원래 0.5 m면 반경 0.8 m S자에서
-        안쪽으로 약 0.1~0.2 m 파고들어 박스에 닿았다. 0.3 m면 횡오차가 절반으로 준다."""
+        안쪽으로 약 0.1~0.2 m 파고들어 박스에 닿았다. 0.3 m면 횡오차가 절반으로 준다.
+        obstacle_margin / wall_margin: 회피 경로와 물체 / 벽 사이 여유 = 차 반폭 + 이 값 [m]. wall_margin이 None이면
+        경로 생성 여유(params.margin). 필요한 틈 ≈ (반폭 + obstacle_margin + cell_pad) + (반폭 + wall_margin).
+        cell_pad: 계획할 때만 물체 쪽에 더하는 여유 (스캔 점이 한 칸씩 흔들려도 다음 검사에서 버리지 않게) [m].
+        block_margin: 회피 경로를 막혔다고 보고 버리는 거리 = 차 반폭 + 이 값 [m]. None이면 추종기 obstacle_margin.
+        계획 여유(반폭 + obstacle_margin + cell_pad)보다 충분히 작아야, 다가가며 물체 옆면이 더 보이거나 스캔 점이
+        한 칸 흔들려도 방금 만든 경로를 버리지 않는다 (차이 4 cm면 계속 버리고 다시 계획하다 멈췄다).
+        obstacle_depth: 보이는 면 뒤(진행 방향)로 물체가 이만큼 더 있다고 보고 계획한다 [m]. 다가갈 때는 박스 앞면만
+        보여서, 0.28 m 박스에서 회피 경로가 박스를 다 지나기 전에 돌아오며 뒤 모서리에 0.2 m까지 붙었다."""
         self.base = base
         self.grid = grid
         self.params = params
@@ -61,9 +70,13 @@ class LocalAvoidance:
         self.detour_params = copy.copy(base.p)
         self.detour_params.q_l1 = self.detour_params.l1_min = detour_l1
         self.normals = normals_closed(base.P)
-        self.corridor = corridor_bounds(base.P, self.normals, grid, params.margin, params.max_corridor)
+        self.wall_margin = params.margin if wall_margin is None else params.car_half_width + wall_margin
+        self.corridor = corridor_bounds(base.P, self.normals, grid, self.wall_margin, params.max_corridor)
         self.tree = cKDTree(base.P)
-        self.clearance = params.car_half_width + 0.15
+        self.clearance = params.car_half_width + obstacle_margin
+        self.cell_pad = cell_pad
+        self.obstacle_depth = obstacle_depth
+        self.block_limit = params.car_half_width + (base.p.obstacle_margin if block_margin is None else block_margin)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
         self.detour = None
@@ -71,6 +84,8 @@ class LocalAvoidance:
         self.retry_after = 0.0
         self.block_distance = None
         self.obstacle_end_s = None
+        self.last_failure = ''          # 마지막 계획 실패 이유 (lead·방향별 집계, 로그용)
+        self.failure_note = None        # update가 새 계획 실패·거절을 알게 되면 그 설명 (호출 측이 읽고 지운다)
 
     def close(self):
         self.executor.shutdown(wait=True, cancel_futures=True)
@@ -99,7 +114,9 @@ class LocalAvoidance:
                 base.idx = None
                 handover(detour, base, True)
         follow = self.detour or base
-        points = scan[self.grid.clearance(scan) > base.p.obstacle_known_tol]
+        # 이미 아는 벽 점 거르기는 추종기와 같은 지도(경로 생성용, 팽창 포함)로 한다. 회피용 지도는 팽창을 뺄 수 있다
+        known = base.known_clearance or self.grid.clearance
+        points = scan[known(scan) > base.p.obstacle_known_tol]
         distance, idx = self.tree.query(points) if len(points) else (np.empty(0), np.empty(0, int))
         ahead = (base.s[idx] - station) % base.L
         hit = (distance < self.params.margin) & (ahead < self.lookahead)
@@ -108,7 +125,9 @@ class LocalAvoidance:
             result = self.future.result()
             self.future = None
             self.retry_after = now + 0.3
-            if result is not None:
+            if result is None:
+                self.failure_note = f'SQP 실패 ({self.last_failure})'
+            else:
                 path, speeds, entry, exit_distance = result
                 candidate = PathTracker(path, speeds, self.detour_params, base.known_clearance,
                                         base.steering_lookup)
@@ -118,6 +137,8 @@ class LocalAvoidance:
                     handover(follow, candidate, True)
                     self.detour, self.entry_s, self.exit_distance = candidate, entry, exit_distance
                     return candidate, 'detour'
+                self.failure_note = (f'SQP 경로 버림: 현재 위치 횡오차 {lateral:+.2f} m' if abs(lateral) >= self.accept_lateral
+                                     else 'SQP 경로 버림: 새 스캔에서 회피 경로도 막힘')
 
         if self.detour is not None:
             block, near = self.blocking(self.detour, xy, points)
@@ -145,7 +166,7 @@ class LocalAvoidance:
         station, _, _ = tracker.project(xy, tracker.nearest(xy))
         offsets = np.arange(0., self.lookahead, 0.05)
         samples = np.array([tracker.point_at(station + d) for d in offsets])
-        limit = tracker.p.car_half_width + tracker.p.obstacle_margin
+        limit = self.block_limit
         gap, _ = cKDTree(points).query(samples)
         near = cKDTree(samples).query(points)[0] < limit
         first = np.flatnonzero(gap < limit)
@@ -154,16 +175,36 @@ class LocalAvoidance:
     def blocked(self, tracker, xy, points):
         return self.blocking(tracker, xy, points)[0] is not None
 
+    def _add_hidden_depth(self, station, points, indices, ahead, hit):
+        """경로 가까이(0.65 m 안) 보이는 물체 점을 경로 진행 방향으로 obstacle_depth까지 복사해 보이지 않는 뒷부분을
+        만든다. 경로 방향 오프셋만 늘리면 코너에서는 법선이 모여 실제 거리가 더 가까워지므로(D 박스 뒤 모서리에
+        0.15 m), 점으로 넣어 오프셋 경계와 실제 거리 검증 모두에 들어가게 한다."""
+        base = self.base
+        near = (ahead < self.lookahead) & (np.linalg.norm(points - base.P[indices], axis=1) < 0.65)
+        if not np.any(near):
+            return points, indices, ahead, hit
+        tangent = np.column_stack((self.normals[indices[near], 1], -self.normals[indices[near], 0]))
+        shifts = np.arange(0.05, self.obstacle_depth + 1e-9, 0.05)
+        hidden = (points[near][:, None, :] + shifts[None, :, None] * tangent[:, None, :]).reshape(-1, 2)
+        _, hidden_idx = self.tree.query(hidden)
+        points = np.vstack((points, hidden))
+        indices = np.concatenate((indices, hidden_idx))
+        ahead = np.concatenate((ahead, (base.s[hidden_idx] - station) % base.L))
+        hit = np.concatenate((hit, np.repeat(hit[near], len(shifts))))
+        return points, indices, ahead, hit
+
     def plan(self, station, points, indices, ahead, hit):
         """회피 경로 → (경로, 속도, 진입 위치, 회피 구간 길이) 또는 None.
         회피를 시작할 위치(가장 가까운 물체 앞 lead)를 self.leads 순서로 바꿔 가며, 처음 성공한 lead에서
         왼쪽·오른쪽 중 곡률 비용이 작은 경로를 고른다. 앞에 코너가 있으면 짧은 lead, 통로가 좁으면 긴 lead가
         필요해 한 값으로는 track_1202의 두 박스를 모두 통과하지 못했다 (B': 1.2~1.8 m, 위 왼쪽: ≥1.8 m)."""
         base = self.base
+        if self.obstacle_depth > 0:
+            points, indices, ahead, hit = self._add_hidden_depth(station, points, indices, ahead, hit)
         distance = (base.s - station) % base.L
-        end = min(float(ahead[hit].max()) + 1.8, base.L * 0.45)
+        end = min(float(ahead[hit].max()) + self.obstacle_depth + 1.8, base.L * 0.45)
         # Project observed spans to lateral bounds of the Frenet corridor.
-        planning_clearance = self.clearance + 0.04   # successive scan positions can shift by one cell
+        planning_clearance = self.clearance + self.cell_pad   # 스캔 점이 한 칸씩 흔들려도 검증을 통과하게
         longitudinal_pad = planning_clearance + 0.13
         nearby = (ahead >= max(0., ahead[hit].min() - 0.35)) & (ahead <= ahead[hit].max() + 0.35)
         nearby &= np.linalg.norm(points - base.P[indices], axis=1) < 0.65
@@ -180,6 +221,10 @@ class LocalAvoidance:
         window = window[np.argsort((distance[window] + base.L / 2) % base.L)]
         region = np.flatnonzero((distance <= end + base.ds_mean) | (distance >= base.L - base.ds_mean))
         tried = set()
+        fails = {}
+
+        def fail(why):
+            fails[why] = fails.get(why, 0) + 1
         for lead in self.leads:
             start = max(0.23, float(ahead[hit].min()) - lead)
             if round(start, 2) in tried:
@@ -196,12 +241,14 @@ class LocalAvoidance:
                 else:
                     hi = np.minimum(hi, need_hi)
                 if np.any(lo > hi):
+                    fail('통로 폭 부족')
                     continue
                 local, info = optimize_offsets(base.P[window], self.normals[window], lo[window], hi[window],
                                                w_dev=0.0001, maxiter=140, timeout=0.15)
                 offsets = np.zeros(len(base.P))
                 offsets[window] = local
                 if not info['success']:
+                    fail('최적화 시간 초과' if info['message'].startswith('시간 초과') else '최적화 실패')
                     continue
                 path = base.P + offsets[:, None] * self.normals
                 moved = np.abs(offsets) > 1e-6
@@ -213,9 +260,13 @@ class LocalAvoidance:
                 joined = np.flatnonzero(moved | np.roll(moved, 1) | np.roll(moved, -1))
                 kappa = curvature_closed(path)
                 if np.max(np.abs(kappa[joined])) > self.curvature_limit:
+                    fail('곡률 초과')
                     continue
-                if (np.min(self.grid.clearance(segment_points(path, joined))) < self.params.margin
-                        or np.min(obstacles.query(segment_points(path, region))[0]) < self.clearance):
+                if np.min(self.grid.clearance(segment_points(path, joined))) < self.wall_margin:
+                    fail('벽 여유 부족')
+                    continue
+                if np.min(obstacles.query(segment_points(path, region))[0]) < self.clearance:
+                    fail('장애물 여유 부족')
                     continue
                 ds = np.linalg.norm(np.roll(path, -1, axis=0) - path, axis=1)
                 in_detour = (distance <= end) | (distance >= base.L - base.ds_mean)
@@ -225,5 +276,7 @@ class LocalAvoidance:
                 candidates.append((info['J'], path, speeds))
             if candidates:
                 _, path, speeds = min(candidates, key=lambda candidate: candidate[0])
+                self.last_failure = ''
                 return path, speeds, station, end
+        self.last_failure = ', '.join(f'{k} {v}' for k, v in fails.items()) or '시도 없음'
         return None

@@ -68,7 +68,7 @@ ros2 launch course_sim sim_launch.py profile:=premapped \
 
 `rviz_world`의 **Publish Point** 도구를 선택해 트랙 바닥을 클릭하면 주황색 박스가 놓인다. 클릭할 때마다 박스를 하나씩 추가할 수 있다. 출발 전에 배치하려면 실행 명령에 `wait_for_pose:=true`를 붙이고, 배치 후 같은 창의 **2D Pose Estimate**로 출발 위치와 방향을 지정한다.
 
-한 변의 기본 길이는 0.20 m다. 실행 시 `obstacle_size:=0.25`로 길이를 바꾸거나 `obstacles:='4.48,-0.83;3.0,-6.0'`처럼 여러 박스의 지도 XY 좌표를 미터로 지정할 수 있다. 배치한 박스는 모의 LiDAR와 충돌 검사에 반영된다. 추가한 박스는 재실행하면 초기화되며, 실행 중에는 다음 명령으로 한꺼번에 제거할 수 있다.
+박스는 대회 박스 실측값인 0.28 × 0.20 m(높이 0.30 m)이고, 기본으로 긴 변을 그 위치의 트랙 진행 방향에 맞춘다. 실행 시 `obstacle_length:=`, `obstacle_width:=`로 크기를 바꾸거나 `obstacles:='4.48,-0.83;3.0,-6.0,90'`처럼 여러 박스의 지도 XY 좌표[m]와 선택적으로 긴 변 방향[도]을 지정할 수 있다. 배치한 박스는 모의 LiDAR와 충돌 검사에 반영된다. 추가한 박스는 재실행하면 초기화되며, 실행 중에는 다음 명령으로 한꺼번에 제거할 수 있다.
 
 ```bash
 ROS_LOCALHOST_ONLY=1 ros2 service call /sim/clear_obstacles std_srvs/srv/Trigger

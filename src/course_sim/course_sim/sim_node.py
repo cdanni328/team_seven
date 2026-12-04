@@ -86,15 +86,22 @@ class Sim(Node):
 
         self.base_grid, self.gx0, self.gy0, self.gres = self.track.occupancy()
         self.grid = self.base_grid.copy()
-        self.added_boxes = []
-        self.obstacle_size = float(dp('obstacle_size', 0.20).value)
-        if not math.isfinite(self.obstacle_size) or self.obstacle_size <= 0.0:
-            raise ValueError('obstacle_size는 양수여야 합니다.')
+        self.added_boxes = []           # (x, y, 긴 변 방향 [rad])
+        self.box_markers = 0            # 마지막으로 낸 박스 마커 수
+        # 대회 박스 실측 (2026-12-04): 0.28 x 0.20 m, 높이 0.30 m. 기본은 긴 변을 트랙 진행 방향으로 둔다.
+        self.obstacle_length = float(dp('obstacle_length', 0.28).value)
+        self.obstacle_width = float(dp('obstacle_width', 0.20).value)
+        self.obstacle_height = float(dp('obstacle_height', 0.30).value)
+        if not all(math.isfinite(v) and v > 0.0 for v in
+                   (self.obstacle_length, self.obstacle_width, self.obstacle_height)):
+            raise ValueError('obstacle_length·obstacle_width·obstacle_height는 양수여야 합니다.')
         coordinates = str(dp('obstacles', '').value).strip()
         if coordinates:
-            for pair in coordinates.split(';'):
-                box_x, box_y = map(float, pair.split(','))
-                self.place_obstacle(box_x, box_y)
+            for item in coordinates.split(';'):
+                values = [float(v) for v in item.split(',')]
+                if len(values) not in (2, 3):
+                    raise ValueError(f'박스는 x,y 또는 x,y,각도(도): {item}')
+                self.place_obstacle(*values[:2], *(math.radians(values[2]),) if len(values) == 3 else ())
         x, y, h = self.track.offset_point(self.start_s, 0.0)
         world_start = str(dp('world_start', 'recorded').value)
         if world_start not in ('recorded', 'path'):
@@ -124,7 +131,7 @@ class Sim(Node):
         st = TransformStamped()
         st.header.stamp = self.get_clock().now().to_msg()
         st.header.frame_id, st.child_frame_id = 'base_link', 'laser'
-        st.transform.translation.x, st.transform.translation.z = self.lidar_x, 0.11
+        st.transform.translation.x, st.transform.translation.z = self.lidar_x, 0.18   # 실차 LiDAR 높이
         st.transform.rotation.w = 1.0
         self.static_tf.sendTransform(st)
 
@@ -189,20 +196,32 @@ class Sim(Node):
         out[ok] = self.grid[r[ok], c[ok]]
         return out
 
-    def place_obstacle(self, x, y):
-        if not (math.isfinite(x) and math.isfinite(y)):
-            raise ValueError('박스 좌표는 유한해야 합니다.')
-        # Include each cell intersected by the box, even if its center falls
-        # outside the box. Both LiDAR raycasts and body checks use this grid.
-        half = self.obstacle_size / 2.0
-        left = math.floor((x - half - self.gx0) / self.gres)
-        right = math.ceil((x + half - self.gx0) / self.gres)
-        bottom = math.floor((y - half - self.gy0) / self.gres)
-        top = math.ceil((y + half - self.gy0) / self.gres)
-        if not (0 <= left < right <= self.grid.shape[1] and 0 <= bottom < top <= self.grid.shape[0]):
+    def place_obstacle(self, x, y, yaw=None):
+        """박스(obstacle_length x obstacle_width)를 놓는다. yaw [rad]: 긴 변 방향, None이면 그 위치의 트랙 진행 방향."""
+        if not (math.isfinite(x) and math.isfinite(y)) or (yaw is not None and not math.isfinite(yaw)):
+            raise ValueError('박스 좌표·각도는 유한해야 합니다.')
+        if yaw is None:
+            s, _ = self.track.project(x, y)
+            yaw = self.track.offset_point(float(s), 0.0)[2]
+        # 칸 중심이 박스 안인 칸을 채운다. LiDAR 광선과 차체 충돌 모두 이 격자를 쓴다. 겹치는 칸을 모두 채우면
+        # 박스가 실제보다 한쪽 3~4 cm 커져(격자 0.05 m) 회피 여유 시험이 실제보다 빡빡해졌다.
+        c, sn = math.cos(yaw), math.sin(yaw)
+        reach = 0.5 * math.hypot(self.obstacle_length, self.obstacle_width) + self.gres
+        c0 = int(math.floor((x - reach - self.gx0) / self.gres))
+        c1 = int(math.ceil((x + reach - self.gx0) / self.gres))
+        r0 = int(math.floor((y - reach - self.gy0) / self.gres))
+        r1 = int(math.ceil((y + reach - self.gy0) / self.gres))
+        if not (0 <= c0 and 0 <= r0 and c1 <= self.grid.shape[1] and r1 <= self.grid.shape[0]):
             raise ValueError('박스 전체가 시뮬레이션 지도 범위 안에 있어야 합니다.')
-        self.grid[bottom:top, left:right] = True
-        self.added_boxes.append((x, y))
+        rows, cols = np.mgrid[r0:r1, c0:c1]
+        dx = self.gx0 + (cols + 0.5) * self.gres - x
+        dy = self.gy0 + (rows + 0.5) * self.gres - y
+        inside = ((np.abs(c * dx + sn * dy) <= self.obstacle_length / 2)
+                  & (np.abs(-sn * dx + c * dy) <= self.obstacle_width / 2))
+        if not inside.any():       # 격자보다 작은 박스도 최소 한 칸
+            inside[np.unravel_index(np.argmin(dx ** 2 + dy ** 2), dx.shape)] = True
+        self.grid[rows[inside], cols[inside]] = True
+        self.added_boxes.append((x, y, yaw))
 
     def on_add_obstacle(self, msg):
         if msg.header.frame_id != 'world':
@@ -215,7 +234,9 @@ class Sim(Node):
             self.get_logger().warn(str(exc))
             return
         self.publish_world()
-        self.get_logger().info(f'박스 추가 ({x:.2f}, {y:.2f}) m, 한 변 {self.obstacle_size:.2f} m')
+        self.get_logger().info(
+            f'박스 추가 ({x:.2f}, {y:.2f}) m, {self.obstacle_length:.2f} x {self.obstacle_width:.2f} m, '
+            f'긴 변 방향 {math.degrees(self.added_boxes[-1][2]):.0f}°')
 
     def on_clear_obstacles(self, request, response):
         self.grid[:] = self.base_grid
@@ -419,12 +440,20 @@ class Sim(Node):
             m.pose.orientation.w = 1.0
             return m
 
-        boxes = base('added_obstacles', 0, Marker.CUBE_LIST)
-        boxes.scale.x = boxes.scale.y = boxes.scale.z = self.obstacle_size
-        boxes.color = color(1.0, 0.45, 0.12)
-        boxes.points = [Point(x=x, y=y, z=self.obstacle_size / 2.0) for x, y in self.added_boxes]
-        boxes.action = Marker.ADD if boxes.points else Marker.DELETE
-        ma.markers.append(boxes)
+        # 박스마다 방향이 달라 CUBE를 하나씩 낸다. 지운 박스 자리(이전에 낸 id)는 DELETE로 내린다.
+        for i in range(max(len(self.added_boxes), self.box_markers)):
+            box = base('added_obstacles', i, Marker.CUBE)
+            if i < len(self.added_boxes):
+                x, y, yaw = self.added_boxes[i]
+                box.pose.position.x, box.pose.position.y = float(x), float(y)
+                box.pose.position.z = self.obstacle_height / 2.0
+                box.pose.orientation.z, box.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+                box.scale.x, box.scale.y, box.scale.z = self.obstacle_length, self.obstacle_width, self.obstacle_height
+                box.color = color(1.0, 0.45, 0.12)
+            else:
+                box.action = Marker.DELETE
+            ma.markers.append(box)
+        self.box_markers = len(self.added_boxes)
 
         if self.mapped:
             # Publish Point needs a surface to pick in the world window.

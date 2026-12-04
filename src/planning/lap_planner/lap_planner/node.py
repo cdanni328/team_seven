@@ -19,7 +19,7 @@ import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
 from geometry_msgs.msg import PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
-from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
+from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
@@ -110,9 +110,18 @@ class LapPlanner(Node):
                 approach_min_speed=f('approach_min_speed', 0.35), handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
+            wall_margin = f('detour_wall_margin', -1.0)     # 음수 = 경로 생성 여유(car_half_width + safety_margin)
+            block_margin = f('detour_block_margin', -1.0)   # 음수 = 추종기 obstacle_margin
             self.avoid_args = dict(accept_lateral=f('detour_accept_lateral', 0.20),
                                    curvature_ratio=f('detour_curvature_ratio', 1.0),
-                                   detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3))
+                                   detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3),
+                                   obstacle_margin=f('detour_obstacle_margin', 0.15),
+                                   wall_margin=None if wall_margin < 0 else wall_margin,
+                                   cell_pad=f('detour_cell_pad', 0.04),
+                                   block_margin=None if block_margin < 0 else block_margin,
+                                   obstacle_depth=f('detour_obstacle_depth', 0.0))
+            # 회피 계획에 쓰는 지도의 벽 팽창 칸 수. 기본 1칸(경로 생성과 같음)은 여유에 5~7 cm를 더 붙인다
+            self.detour_map_inflate = int(dp('detour_map_inflate', 1).value)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
         self.steering_lookup = None
         if self.enable_repeat:
@@ -127,7 +136,7 @@ class LapPlanner(Node):
         self.fsm = LapFSM(self.enable_repeat, f('start_speed', 0.3))
 
         self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)   # Reentrant 그룹 (main의 MultiThreadedExecutor)
+        self.tf_listener = TransformListener(self.tf_buffer, self)
 
         self.speed = 0.0
         self.steer = 0.0
@@ -189,7 +198,9 @@ class LapPlanner(Node):
                 course, path, speeds = load_course(self.course_file, self.map_frame)
                 grid = GridMap.from_msg(course.grid)
                 self.install_tracker(path, np.minimum(speeds, self.bp.v_cap), grid)
-                self.avoidance = LocalAvoidance(self.tracker, grid, self.bp, **self.avoid_args)
+                avoid_grid = (grid if self.detour_map_inflate == 1 else
+                              GridMap.from_msg(course.grid, inflate_cells=self.detour_map_inflate))
+                self.avoidance = LocalAvoidance(self.tracker, avoid_grid, self.bp, **self.avoid_args)
                 self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
                 self.fsm.load_course()
                 self.course_pub = self.create_publisher(FrozenCourse, '/track_slam/course_snapshot', latched)
@@ -197,6 +208,7 @@ class LapPlanner(Node):
                 self.get_logger().info(f'저장 코스 로드 완료: {len(path)}개 웨이포인트, {self.course_file}')
 
         self.tick = 0
+        self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0}   # 5 s 로그 사이 최대값: 주기 처리 시간, 스캔·위치 추정 나이
         self.t_last_slow = 0.0
         self.t_last_tfwarn = 0.0
         self.active_time = 0.0
@@ -444,12 +456,24 @@ class LapPlanner(Node):
     def step_saved(self, now, now_ros, pose):
         """저장 코스(premapped) 한 주기: 회피 상태 → 상태 기계 → MAP 명령 또는 mode_manager 요청."""
         sup = self.supervisor
-        loc_ok = (pose is not None and self.localization_ok and self.localization_stamp is not None
-                  and 0 <= (now_ros - self.localization_stamp).nanoseconds * 1e-9 < self.localization_max_age)
-        scan = self.scan_xy if (self.scan_stamp is not None and 0 <= (now_ros - self.scan_stamp).nanoseconds * 1e-9
-                                < self.scan_max_age) else None
+        loc_valid, loc_stamp, scan_xy, scan_stamp = (self.localization_ok, self.localization_stamp,
+                                                     self.scan_xy, self.scan_stamp)
+        loc_age = (now_ros - loc_stamp).nanoseconds * 1e-9 if loc_stamp is not None else math.inf
+        scan_age = (now_ros - scan_stamp).nanoseconds * 1e-9 if scan_stamp is not None else math.inf
+        self.diag['loc'] = max(self.diag['loc'], loc_age)
+        self.diag['scan'] = max(self.diag['scan'], scan_age)
+        loc_ok = pose is not None and loc_valid and 0 <= loc_age < self.localization_max_age
+        scan = scan_xy if 0 <= scan_age < self.scan_max_age else None
         ready = loc_ok and scan is not None
-        why = '' if ready else ('위치 추정 무효' if not loc_ok else f'스캔 {self.scan_max_age:.1f} s 넘게 없음')
+        if ready:
+            why = ''
+        elif not loc_ok:
+            why = ('TF map→base_link 없음' if pose is None else
+                   f'위치 추정 {loc_age:.2f} s 동안 수신 없음' if loc_valid else '위치 추정 무효 (track_slam 매칭 실패)')
+        elif scan_age < self.scan_max_age:
+            why = '스캔 TF 변환 실패'
+        else:
+            why = f'스캔 {scan_age:.2f} s 동안 수신 없음'
         follow, status = self.selected_tracker or self.tracker, 'clear'
         station = lateral = heading = 0.0
         if ready:
@@ -458,6 +482,9 @@ class LapPlanner(Node):
             station, lateral, path_yaw = self.avoidance.station((x, y))
             heading = (yaw - path_yaw + math.pi) % (2 * math.pi) - math.pi
         av = self.avoidance
+        if av.failure_note:
+            self.get_logger().info(f'[premapped] {av.failure_note}')
+            av.failure_note = None
         stuck_end = ((av.entry_s + av.exit_distance) if av.detour is not None else station + 0.3) % self.tracker.L
         state, cap, changed = sup.step(now, ready, status, av.block_distance, av.obstacle_end_s, self.speed,
                                        station, lateral, heading, self.tracker.L, why,
@@ -490,6 +517,13 @@ class LapPlanner(Node):
         self.active_time += 1.0 / self.rate_hz
 
     def step(self):
+        t0 = time.perf_counter()
+        try:
+            self._step()
+        finally:
+            self.diag['step'] = max(self.diag['step'], time.perf_counter() - t0)
+
+    def _step(self):
         self.tick += 1
         now_ros = self.get_clock().now()
         now = now_ros.nanoseconds * 1e-9
@@ -579,10 +613,14 @@ class LapPlanner(Node):
             self.t_last_slow = now
             self.pub_state.publish(String(data=st))
             self.pub_lap.publish(Int32(data=self.recorder.laps))
-            if self.recorder.started:
+            if self.recorder.started and self.course_mode != 'saved':   # 표시용. 저장 코스에선 점이 쌓여 느려진다
                 self.pub_rec.publish(make_path(self.recorder.preview_xy(), self.map_frame, now_ros.to_msg()))
             if self.avoidance is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
-                self.get_logger().info(f'[premapped] {self.supervisor.state} ({self.supervisor.reason})')
+                d = self.diag
+                self.get_logger().info(
+                    f'[premapped] {self.supervisor.state} ({self.supervisor.reason}) | 최근 최대: '
+                    f'주기 처리 {d["step"] * 1e3:.0f} ms, 스캔 나이 {d["scan"]:.2f} s, 위치 추정 나이 {d["loc"]:.2f} s')
+                self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0}
             elif st == REPEAT and self.tracker is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
                 self.get_logger().info(
                     f'[REPEAT] {"사용" if self.tracker.active else "대기"} ({self.tracker.reason}), '
@@ -602,7 +640,10 @@ def _quat_to_rot(x, y, z, w):
 def main():
     rclpy.init()
     node = LapPlanner()
-    executor = MultiThreadedExecutor(num_threads=2)
+    # 단일 스레드 실행기: 준비된 콜백을 한 번에 순서대로 모두 실행하므로 타이머가 구독(스캔·위치 추정)을 굶기지 않고,
+    # Python 스레드끼리 GIL을 다투지 않는다. MultiThreadedExecutor에서는 콜백 분배 루프와 작업 스레드가 GIL을 다퉈
+    # 주기 처리(CPU 10 ms 안팎)가 100~300 ms 걸리고, MAP 명령이 끊기거나(cmd_timeout) 입력이 밀렸다.
+    executor = SingleThreadedExecutor()
     executor.add_node(node)
     try:
         executor.spin()

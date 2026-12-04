@@ -129,3 +129,41 @@ def test_narrow_unchanged_route_before_obstacle_does_not_block_detour():
         np.testing.assert_allclose(result[0][base.s < 1.3], base.P[base.s < 1.3])
     finally:
         planner.close()
+
+
+def test_premapped_margins_pass_box_centred_in_narrowest_track():
+    # 대회 최소 트랙 폭 1.15 m 한가운데 박스(0.28 x 0.20 m, 긴 변이 진행 방향) → 양옆 틈 0.475 m. 기본 여유(필요 틈 약 0.59 m)로는 막히고,
+    # premapped 여유(박스 쪽 반폭 + 0.10 + 계획 여유 0.02, 벽 쪽 반폭 + 0.05 → 약 0.47 m)로는 회피 경로가 나와야 한다.
+    resolution = 0.05
+    x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
+                       -6 + (np.arange(240) + 0.5) * resolution)
+    walls = (abs(np.hypot(x, y) - 4.) > 0.575) * 100
+    grid = GridMap(walls, resolution, -6., -6.)
+    flat = GridMap(walls, resolution, -6., -6., inflate_cells=0)      # premapped: detour_map_inflate 0
+    angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
+    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, 1.5))
+    results = {}
+    base.known_clearance = grid.clearance
+    for name, g, kw in (('default', grid, {}),
+                        ('premapped', flat, dict(obstacle_margin=0.10, wall_margin=0.05, cell_pad=0.02,
+                                                 block_margin=0.02, obstacle_depth=0.30))):
+        planner = LocalAvoidance(base, g, BuildParams(), **kw)
+        try:
+            c = base.point_at(3.2)
+            t = base.point_at(3.3) - base.point_at(3.1)
+            t /= np.linalg.norm(t)
+            n = np.array([-t[1], t[0]])
+            whole = np.array([c + u * t + v * n for u in np.linspace(-0.14, 0.14, 15)
+                              for v in np.linspace(-0.10, 0.10, 11)])
+            points = np.array([c - 0.14 * t + v * n for v in np.linspace(-0.10, 0.10, 9)])   # 다가갈 때 보이는 앞면만
+            distance, indices = planner.tree.query(points)
+            results[name] = planner.plan(0., points, indices, base.s[indices] % base.L, distance < 0.25)
+            if results[name] is not None:
+                path = results[name][0]
+                dense = np.vstack([path + f * (np.roll(path, -1, axis=0) - path) for f in np.linspace(0, 1, 5)])
+                # 보이지 않던 뒷부분까지 포함한 박스 전체와도 막힘 기준보다 멀어야 한다
+                assert np.min(cKDTree(whole).query(dense)[0]) > planner.block_limit
+        finally:
+            planner.close()
+    assert results['default'] is None
+    assert results['premapped'] is not None
