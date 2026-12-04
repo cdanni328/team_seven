@@ -86,6 +86,10 @@ class LapPlanner(Node):
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.localization_max_age = f('localization_max_age', 0.5)
         self.scan_max_age = f('scan_max_age', 0.5)
+        # 차체(뒷축 기준 뒤 self_rear ~ 앞 self_front, 폭 ±self_half) 안의 스캔 점은 차 자신(거치대·카메라 등)으로 보고 버린다.
+        # 실차(1204_184328)에서 LiDAR 바로 뒤 점이 가끔 찍혀 회피 경로를 막고 SQP를 '통로 폭 부족'으로 실패시켰다. 0 = 끔
+        self.self_box = (f('self_filter_rear', 0.0), f('self_filter_front', 0.0), f('self_filter_half', 0.0))
+        self.base_from_laser = None
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
         self.bp = build_params_from(f)
         self.tp = TrackerParams(
@@ -124,7 +128,8 @@ class LapPlanner(Node):
                                    obstacle_depth=f('detour_obstacle_depth', 0.0),
                                    rejoin_distance=f('detour_rejoin_distance', 1.8),
                                    body=None if body_front < 0 else (f('detour_body_rear', 0.08), body_front),
-                                   cluster_gap=f('detour_cluster_gap', 0.5), opt_timeout=f('detour_opt_timeout', 0.15))
+                                   cluster_gap=f('detour_cluster_gap', 0.4), opt_timeout=f('detour_opt_timeout', 0.15),
+                                   wall_like_tol=f('detour_wall_like_tol', 0.0))
             # 회피 계획에 쓰는 지도의 벽 팽창 칸 수. 기본 1칸(경로 생성과 같음)은 여유에 5~7 cm를 더 붙인다
             self.detour_map_inflate = int(dp('detour_map_inflate', 1).value)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
@@ -340,6 +345,19 @@ class LapPlanner(Node):
         r = np.asarray(msg.ranges, dtype=float)
         a = msg.angle_min + np.arange(len(r)) * msg.angle_increment
         ok = np.isfinite(r) & (r > max(msg.range_min, 0.01)) & (r < min(msg.range_max, 4.0))
+        rear, front, half = self.self_box
+        if half > 0.0:
+            if self.base_from_laser is None:
+                try:
+                    bl = self.tf_buffer.lookup_transform(self.base_frame, msg.header.frame_id, Time())
+                    qb, tb = bl.transform.rotation, bl.transform.translation
+                    self.base_from_laser = (_quat_to_rot(qb.x, qb.y, qb.z, qb.w), np.array([tb.x, tb.y, tb.z]))
+                except TransformException:
+                    pass
+            if self.base_from_laser is not None:
+                Rb, tbv = self.base_from_laser
+                body = np.stack([r * np.cos(a), r * np.sin(a), np.zeros_like(r)], axis=1) @ Rb.T + tbv
+                ok &= ~((body[:, 0] > -rear) & (body[:, 0] < front) & (np.abs(body[:, 1]) < half))
         lx, ly = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
         q, t = tf.transform.rotation, tf.transform.translation
         # LiDAR가 뒤집혀 있으면(roll π) y가 반대: 3D 회전으로 정확히 변환
