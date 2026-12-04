@@ -10,10 +10,9 @@ mode_manager:
     duct_speed_limit: 1.5     # MAP에서 전환하는 순간에도 적용 [m/s]. duct_follower.max_speed와 같게
     use_repeat: true
     repeat_in_lane: true
-    # 출발점 근처에 피할 수 없는 장애물이 있어 MAP이 준비되지 않으면 3 s 뒤 Disparity로 출발
-    start_wait_timeout: 3.0
-    # 정면 장애물로 1 s 넘게 멈추면 뒤가 빈 경우 0.35 m 후진 후 다시 시도 (첫 코너 정지 교착 대응)
-    recovery_wait: 1.0
+    # lap_planner 상태 기계 요청대로 선택: MAP / MAP 감속(SQP 재시도) / 정지 / Disparity(통과 가능할 때 전진,
+    # 멈춘 채 통과 불가면 천천히 후진하며 확인). wait_for_repeat·repeat_trust 등 기존 전환 조건은 쓰지 않는다.
+    use_request: true
 track_slam:
   ros__parameters:
     separate_sensor_layers: true
@@ -23,3 +22,19 @@ lap_planner:
     course_mode: saved
     enable_repeat: true
     v_cap: 7.0
+    # 회피 경로가 없을 때: 막힌 곳 approach_stop_distance 앞에서 멈추도록 감속하며 SQP 재시도,
+    # 멈춘 채 handoff_time이 지나도 없으면 Disparity. 장애물 끝 + rejoin_margin을 지나 경로 가까이 오면 MAP
+    approach_stop_distance: 1.2   # [m] 차 기준점 기준. SQP는 물체 앞 약 1.2 m 이상 여유가 필요했다
+    approach_decel: 1.0           # [m/s^2]
+    approach_min_speed: 0.35      # [m/s]
+    handoff_time: 0.5             # [s]
+    rejoin_margin: 0.5            # [m]
+    rejoin_lateral: 0.20          # [m]
+    rejoin_heading_deg: 20.0      # [deg]
+    # 회피 경로: 곡률 ≤ 비율 × 조향 한계, 회피 구간 최고속도, 회피 경로 추종 L1 전방 주시 거리.
+    # 곡률 0.7이면 코너 앞 박스는 회피 경로를 못 만들었고, 대신 L1을 0.5 → 0.3 m로 줄여 S자에서 안쪽으로
+    # 파고드는 추종 오차를 0.10 → 0.05 m로 줄였다 (오프라인 추종 시뮬레이션)
+    detour_curvature_ratio: 1.0
+    detour_speed: 1.0             # [m/s]
+    detour_l1: 0.3                # [m]
+    detour_accept_lateral: 0.20   # [m]

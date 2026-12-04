@@ -34,6 +34,11 @@ struct Params
   double m_l1 = 0.3;
   double l1_min = 0.5;
   double l1_max = 2.0;
+  // 통과 가능 판정 (/duct/passable)
+  double pass_check_dist = 1.0;  // 조향 원호를 따라 이 거리까지 차체가 지나갈 자리가 비어 있어야 통과 가능 [m]
+  double lidar_x = 0.297;        // 후륜축 중심에서 LiDAR까지 앞쪽 거리 [m] (sensors_launch LASER_TF)
+  double body_rear = -0.08;      // 후륜축 기준 차 뒤끝 [m]
+  double body_front = 0.40;      // 후륜축 기준 차 앞끝 [m]
 };
 
 struct PlanResult
@@ -42,6 +47,7 @@ struct PlanResult
   double speed = 0.0;     // 계단식 속도 (lidar_pp = false 일 때 사용)
   double angle = 0.0;     // 고른 방향 [rad], 차 기준 왼쪽 +
   double dist = 0.0;      // 그 방향의 거리 [m]
+  bool found = false;     // 빈 공간 덩어리를 찾았는지 (못 찾으면 가장 먼 빔 방향을 고른 것)
 };
 
 struct Command
@@ -76,6 +82,13 @@ Motion integrate(const std::vector<std::pair<double, double>> & cmds, double dt,
 Command follow_gap(const PlanResult & gap, double speed, const Params & p);
 double obstacle_speed_limit(
   const std::vector<float> & ranges, double angle_min, double angle_inc, const Params & p);
+
+// 후륜축이 steering 원호를 따라 check_dist까지 갈 때 차체 사각형(후륜축 기준 body_rear~body_front,
+// 좌우 half_width)이 지나가는 자리에 반사점이 없으면 true. 회전할 때 차체 뒤쪽은 앞보다 안쪽을 지나므로
+// LiDAR 원점의 원호 하나만 보면 옆의 박스에 닿는다 (track_1202 첫 코너 앞 박스 시뮬레이션).
+bool arc_clear(
+  const std::vector<float> & ranges, double angle_min, double angle_inc, double steering,
+  const Params & p, double half_width);
 
 // 최종 명령: lidar_pp면 빈 공간 점을 Pure Pursuit로 + 물리 속도, 아니면 원본 방식(각도 = 조향, 계단식 속도)
 Command decide(

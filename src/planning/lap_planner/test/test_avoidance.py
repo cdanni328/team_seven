@@ -35,7 +35,7 @@ def test_sqp_detour_rejoins_and_rejects_blocked_corridor():
             planner.entry_s, planner.exit_distance = entry, exit_distance
             base.idx = 0
             assert planner.update(0., base.point_at(entry + exit_distance + 0.2),
-                                  np.empty((0, 2))) is base
+                                  np.empty((0, 2))) == (base, 'clear')
             assert planner.detour is None
         else:
             assert result is None
@@ -55,16 +55,21 @@ def _box(center):
     return center + np.array([[u, v] for u in np.linspace(-0.10, 0.10, 8) for v in (-0.10, 0.10)])
 
 
-def test_far_obstacle_keeps_base_route_while_planning():
+def test_blocked_route_reports_distance_and_keeps_planning():
     base, planner = _circle_planner()
     xy = base.point_at(0.)
     try:
-        # 물체가 commit_distance(2.0 m)보다 멀면 계획이 끝나기 전에도 원래 경로를 계속 쓴다.
-        assert planner.update(0., xy, _box(base.point_at(3.0))) is base
+        # 회피 경로가 아직 없으면 원래 경로를 따라가며 막힌 곳까지 거리와 물체 끝을 알려 주고 계획을 시작한다.
+        follow, status = planner.update(0., xy, _box(base.point_at(3.0)))
+        assert follow is base and status == 'blocked' and planner.future is not None
+        assert 2.7 < planner.block_distance < 3.0 and 3.0 < planner.obstacle_end_s < 3.3
         planner.future.result()
-        # 가까운 물체는 회피 경로가 검증될 때까지 기다린다.
-        planner.reset()
-        assert planner.update(1., xy, _box(base.point_at(1.5))) is None
+        planner.retry_after = 0.
+        follow, status = planner.update(0.5, xy, _box(base.point_at(3.0)))
+        assert status == 'detour' and follow is planner.detour
+        moved = np.linalg.norm(follow.P - base.P, axis=1) > 1e-6
+        assert moved.any() and max(follow.v[moved]) <= planner.detour_speed + 1e-9   # 회피 구간 속도 상한
+        assert max(follow.v) > planner.detour_speed                                   # 원래 경로 부분은 그대로
     finally:
         planner.close()
 
@@ -92,12 +97,12 @@ def test_route_switches_keep_tracking_state():
         planner.update(0., xy, points)
         planner.future.result()
         planner.retry_after = 0.
-        detour = planner.update(0.5, xy, points)
-        assert detour is planner.detour and detour is not base
+        detour, status = planner.update(0.5, xy, points)
+        assert status == 'detour' and detour is planner.detour and detour is not base
         assert detour.active and detour.healthy_since == 1.0      # 적용할 때 재진입 대기 없음
         exit_xy = base.point_at(planner.entry_s + planner.exit_distance + 0.2)
         detour.last_xy = tuple(exit_xy)
-        assert planner.update(5., exit_xy, np.empty((0, 2))) is base
+        assert planner.update(5., exit_xy, np.empty((0, 2))) == (base, 'clear')
         assert base.active and base.last_xy == tuple(exit_xy)     # 복귀할 때도 이어 간다
     finally:
         planner.close()

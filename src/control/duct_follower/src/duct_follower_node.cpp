@@ -52,6 +52,10 @@ public:
     p_.m_l1 = declare_parameter("m_l1", p_.m_l1);
     p_.l1_min = declare_parameter("l1_min", p_.l1_min);
     p_.l1_max = declare_parameter("l1_max", p_.l1_max);
+    p_.pass_check_dist = declare_parameter("pass_check_dist", p_.pass_check_dist);
+    p_.lidar_x = declare_parameter("lidar_x", p_.lidar_x);
+    p_.body_rear = declare_parameter("body_rear", p_.body_rear);
+    p_.body_front = declare_parameter("body_front", p_.body_front);
     rate_hz_ = declare_parameter("rate_hz", 40.0);
     predict_t_ = declare_parameter("predict_t", 0.1);
     scan_timeout_ = declare_parameter("scan_timeout", 0.25);
@@ -82,6 +86,8 @@ public:
     pub_ = create_publisher<AckermannDriveStamped>(out_topic, 10);
     lane_ok_pub_ = create_publisher<std_msgs::msg::Bool>("/lane/ok", 10);
     limit_pub_ = create_publisher<std_msgs::msg::Float32>("/control/speed_limit", 10);
+    // 고른 틈으로 실제로 지나갈 수 있는지 (premapped에서 정지 후 Disparity 전진·후진 판단)
+    passable_pub_ = create_publisher<std_msgs::msg::Bool>("/duct/passable", 10);
     marker_pub_ = create_publisher<Marker>("/duct/target", 10);
 
     param_cb_ = add_on_set_parameters_callback(
@@ -160,6 +166,7 @@ private:
       else if (n == "lidar_pp") {p_.lidar_pp = prm.as_bool();}
       else if (n == "a_lat") {p_.a_lat = prm.as_double();}
       else if (n == "a_brake") {p_.a_brake = prm.as_double();}
+      else if (n == "pass_check_dist") {p_.pass_check_dist = prm.as_double();}
       else if (n == "stop_margin") {p_.stop_margin = prm.as_double();}
       else if (n == "predict_t") {predict_t_ = prm.as_double();}
     }
@@ -192,6 +199,7 @@ private:
 
     duct_follower::Command cmd;
     double raw_limit = 0.0;
+    bool passable = false;
     if (scan_ready(scan_, t)) {
       const auto ranges = corrected_scan(*scan_, motion);
       raw_limit = duct_follower::obstacle_speed_limit(
@@ -209,12 +217,17 @@ private:
             guide_ranges, guide->angle_min, guide->angle_increment, p_);
           cmd = duct_follower::follow_gap(gap, speed_now_, p_);
           publish_marker(gap);
+          passable = gap.found && duct_follower::arc_clear(
+            guide_ranges, guide->angle_min, guide->angle_increment, cmd.steering, p_, p_.car_half_w);
         }
       }
     }
     std_msgs::msg::Float32 limit;
     limit.data = static_cast<float>(raw_limit);
     limit_pub_->publish(limit);
+    std_msgs::msg::Bool pass;
+    pass.data = passable;
+    passable_pub_->publish(pass);
     publish(cmd, raw_limit);
 
     calc_ms_.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
@@ -277,6 +290,7 @@ private:
   rclcpp::Publisher<AckermannDriveStamped>::SharedPtr pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr lane_ok_pub_;
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr limit_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr passable_pub_;
   rclcpp::Publisher<Marker>::SharedPtr marker_pub_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;

@@ -132,3 +132,26 @@ TEST(DuctLogic, IntegrateStraight)
   EXPECT_NEAR(m.dy, 0.0, 1e-9);
   EXPECT_NEAR(m.dyaw, 0.0, 1e-9);
 }
+
+TEST(DuctLogic, ArcClearChecksTheSweptBody)
+{
+  duct_follower::Params p;
+  p.lidar_x = 0.0;   // 테스트 스캔은 차 기준점에서 쏜 것으로 본다
+  // 1.3 m 앞 정면 박스: 곧게 가면 차 앞끝(+0.40 m)이 닿고, 왼쪽으로 크게 꺾으면 차체가 박스 옆을 지난다
+  const auto r = scan(1.0, -1.0, {{1.3, 1.5, -0.15, 0.15}});
+  EXPECT_FALSE(duct_follower::arc_clear(r, kAmin, kInc, 0.0, p, 0.2));
+  EXPECT_TRUE(duct_follower::arc_clear(r, kAmin, kInc, 0.4, p, 0.2));
+  // 빈 복도는 통과 가능, 좁은 복도(벽 ±0.15 m)는 불가
+  EXPECT_TRUE(duct_follower::arc_clear(scan(1.0, -1.0, {}), kAmin, kInc, 0.0, p, 0.2));
+  EXPECT_FALSE(duct_follower::arc_clear(scan(0.15, -0.15, {}), kAmin, kInc, 0.0, p, 0.2));
+  // 왼쪽으로 꺾을 때 차 앞 왼쪽 옆에 있는 박스: 원호 한 줄은 비켜 가지만 차체가 쓸고 지나가며 닿는다
+  const auto side = scan(1.0, -1.0, {{0.25, 0.45, 0.18, 0.35}});
+  EXPECT_FALSE(duct_follower::arc_clear(side, kAmin, kInc, 0.3, p, 0.2));
+}
+
+TEST(DuctLogic, PlanReportsWhetherAGapWasFound)
+{
+  EXPECT_TRUE(duct_follower::plan(scan(1.0, -1.0, {}), kAmin, kInc, params()).found);
+  // 사방이 0.5 m 안에 막혀 빈 공간(트랙폭/2 = 1 m 이상)이 없으면 found = false
+  EXPECT_FALSE(duct_follower::plan(scan(0.4, -0.4, {{0.5, 0.7, -1.0, 1.0}}), kAmin, kInc, params()).found);
+}

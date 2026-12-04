@@ -200,40 +200,56 @@ REAR_WALL = ([0.6 if abs(abs(-math.pi + i * 2 * math.pi / N) - math.pi) < 0.2 el
              -math.pi, 2 * math.pi / N)      # 바로 뒤 0.6 m에 벽 (차 뒤끝 0.40 + 0.30 안)
 
 
-def test_start_wait_releases_only_when_localized_and_front_clear():
-    lg = ModeLogic(Params(wait_for_repeat=True, use_repeat=True, repeat_in_lane=True, start_wait_timeout=1.0))
-    t = 0.
-    for _ in range(80):                     # 2 s 동안 위치 추정 안 됨 → 계속 정지
+def _req(lg, t, seconds, request, passable, scan=OPEN_SCAN, limit=5.0):
+    out = None
+    for _ in range(int(round(seconds / DT))):
         t += DT
-        v, *_ = lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 5.0, localized=False)
+        out = lg.step_request(t, scan, DUCT_CMD, REPEAT_CMD, limit, request, passable)
+    return t, out
+
+
+def test_request_selects_map_approach_and_stop():
+    lg = ModeLogic(Params(use_request=True))
+    t, (v, s, *_) = _req(lg, 0., 1.0, 'map', False)
+    assert lg.source == 'map' and v == pytest.approx(REPEAT_CMD[0]) and s == pytest.approx(REPEAT_CMD[1])
+    t, _ = _req(lg, t, 0.1, 'approach', False)
+    assert lg.source == 'approach'
+    t, (v, *_) = _req(lg, t, 0.1, None, True)          # 요청 끊김 → 정지
+    assert lg.source == 'stop' and v == 0.
+    t, (v, *_) = _req(lg, t, 1.0, 'map', False, limit=0.0)   # 정면 안전 상한은 MAP에도 적용
+    assert v == 0.
+
+
+def test_disparity_moves_only_when_passable_and_reverses_when_blocked():
+    lg = ModeLogic(Params(use_request=True))
+    t, (v, *_) = _req(lg, 0., 0.3, 'disparity', False)      # 넘겨받은 직후 통과 불가 → 정지
+    assert lg.source == 'stop' and v == 0.
+    t, (v, *_) = _req(lg, t, 0.6, 'disparity', False)       # reverse_wait 지나면 후진
+    assert lg.source == 'recover' and v < 0.
+    t, (v, *_) = _req(lg, t, 0.3, 'disparity', True)        # 통과 가능이 이어지면 전진
+    assert lg.source == 'duct' and lg.disp_state == 'forward'
+    t, (v, *_) = _req(lg, t, 1.0, 'disparity', True)
+    assert v == pytest.approx(DUCT_CMD[0])
+    t, (v, *_) = _req(lg, t, 0.3, 'disparity', False)       # 전진 중 통과 불가 → 바로 정지
     assert v == 0. and lg.source == 'stop'
-    for _ in range(30):                     # 정면 막힘(상한 0)도 대기 시간에 넣지 않음
-        t += DT
-        lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 0.0)
-    assert lg.source == 'stop' and not lg.start_released
-    for _ in range(50):
-        t += DT
-        v, *_ = lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 5.0)
-    assert lg.start_released and lg.source == 'duct' and v > 0.
+    t, _ = _req(lg, t, 0.3, 'disparity', True)
+    assert lg.disp_state == 'forward' and lg.source == 'duct'
+    reversed_before = lg.reversed
+    t, _ = _req(lg, t, 0.2, 'map', True)                    # MAP으로 돌아가면 Disparity 단계 초기화
+    assert lg.disp_state == 'wait' and lg.reversed == 0. and reversed_before > 0.
 
 
-def test_recovery_reverses_after_front_stop_and_respects_rear():
-    def blocked(lg, scan, seconds, t=0.):
-        for _ in range(int(seconds / DT)):
-            t += DT
-            v, *_ = lg.step(t, scan, DUCT_CMD, LANE_CMD, None, 0.0)
-        return t, v
-    lg = ModeLogic(Params(recovery_wait=1.0))
-    t, v = blocked(lg, OPEN_SCAN, 1.5)
-    assert lg.recovering and lg.source == 'recover' and v < 0.
-    t, v = blocked(lg, OPEN_SCAN, 3.0, t)   # 0.35 m 후진 뒤 끝남
-    assert not lg.recovering and lg.recover_dist >= lg.p.recovery_distance
-    lg = ModeLogic(Params(recovery_wait=1.0))
-    _, v = blocked(lg, REAR_WALL, 2.0)      # 뒤에 벽이 있으면 후진하지 않음
-    assert not lg.recovering and lg.source == 'stop' and v == 0.
-    lg = ModeLogic(Params(recovery_wait=1.0))
-    t = 0.
-    for _ in range(80):                     # 조이스틱이 허용하지 않으면 후진하지 않음
-        t += DT
-        lg.step(t, OPEN_SCAN, DUCT_CMD, LANE_CMD, None, 0.0, armed=False)
-    assert not lg.recovering and lg.speed == 0.
+def test_disparity_reverse_has_limit_and_respects_rear():
+    lg = ModeLogic(Params(use_request=True, max_reverse=0.3))
+    t, _ = _req(lg, 0., 0.6, 'disparity', False)
+    assert lg.source == 'recover'
+    t, (v, *_) = _req(lg, t, 3.0, 'disparity', False)       # 0.3 m 후진 한도 → 정지하고 대기
+    assert lg.disp_state == 'hold' and lg.source == 'stop' and lg.reversed >= 0.3
+    t, _ = _req(lg, t, 0.1, 'stop', False)                  # 잠깐 정지 요청이 와도 후진 한도는 그대로
+    t, _ = _req(lg, t, 1.0, 'disparity', False)
+    assert lg.disp_state == 'hold' and lg.reversed >= 0.3
+    t, _ = _req(lg, t, 0.3, 'disparity', True)              # 대기 중 통과 가능해지면 전진
+    assert lg.disp_state == 'forward'
+    lg = ModeLogic(Params(use_request=True))
+    _req(lg, 0., 1.0, 'disparity', False, scan=REAR_WALL)   # 뒤에 벽 → 후진하지 않음
+    assert lg.disp_state == 'hold' and lg.speed == 0.

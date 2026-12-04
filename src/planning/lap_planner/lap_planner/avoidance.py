@@ -1,4 +1,5 @@
 """SLSQP detours on a saved course, with the original line outside the detour."""
+import copy
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -29,19 +30,36 @@ def handover(src, dst, keep_active):
 
 
 class LocalAvoidance:
-    def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2)):
+    """저장 코스 위 회피. update()가 따라갈 경로와 상태를 알려 준다.
+
+    상태  clear   경로 앞에 지도 밖 물체가 없음 (원래 경로)
+          detour  검증된 SQP 회피 경로를 따라감
+          blocked 경로 앞이 막혔는데 쓸 수 있는 회피 경로가 아직 없음. 따라갈 경로는 그대로 두고
+                  block_distance(그 경로를 따라 막힌 곳까지 거리)와 obstacle_end_s(원래 경로 기준 물체 끝)를
+                  채운다. 호출 측은 감속하며 다가가고, 그동안 여기서 계속 다시 계획한다.
+    """
+
+    def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2),
+                 accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
-
-        회피 경로가 아직 없어도 가장 가까운 물체가 추종기의 장애물 판정 거리(obstacle_s1)보다 멀면
-        원래 경로를 계속 추종하면서 다가갈수록 다시 계획한다."""
+        accept_lateral: 회피 경로를 적용할 때 현재 위치와 그 경로 사이 최대 횡오차 [m].
+        curvature_ratio: 회피 경로 곡률 상한 = 이 비율 × 조향 한계 곡률. 0.7로 두면 위 왼쪽 코너 앞 박스는
+        어느 위치에서도 회피 경로를 만들지 못했다.
+        detour_speed: 회피 구간 최고속도 [m/s].
+        detour_l1: 회피 경로 추종의 L1 전방 주시 거리 기본값·최솟값 [m]. 원래 0.5 m면 반경 0.8 m S자에서
+        안쪽으로 약 0.1~0.2 m 파고들어 박스에 닿았다. 0.3 m면 횡오차가 절반으로 준다."""
         self.base = base
         self.grid = grid
         self.params = params
         self.lookahead = min(lookahead, base.L / 3)
         self.leads = tuple(leads)
-        self.commit_distance = min(base.p.obstacle_s1, self.lookahead)
+        self.accept_lateral = accept_lateral
+        self.curvature_limit = curvature_ratio * np.tan(params.max_steer) / params.wheelbase
+        self.detour_speed = detour_speed
+        self.detour_params = copy.copy(base.p)
+        self.detour_params.q_l1 = self.detour_params.l1_min = detour_l1
         self.normals = normals_closed(base.P)
         self.corridor = corridor_bounds(base.P, self.normals, grid, params.margin, params.max_corridor)
         self.tree = cKDTree(base.P)
@@ -51,6 +69,8 @@ class LocalAvoidance:
         self.detour = None
         self.entry_s = self.exit_distance = 0.0
         self.retry_after = 0.0
+        self.block_distance = None
+        self.obstacle_end_s = None
 
     def close(self):
         self.executor.shutdown(wait=True, cancel_futures=True)
@@ -62,62 +82,77 @@ class LocalAvoidance:
         self.detour = None
         self.retry_after = 0.0
 
-    def update(self, now, xy, scan):
-        """Return the selected tracker or None when it is necessary to wait."""
-        base = self.base
+    def station(self, xy):
+        """원래 경로 기준 (진행 거리, 횡오차, 경로 방향). 인덱스 기억 없이 전체에서 찾는다."""
         _, nearest = self.tree.query(xy)
-        station, _, _ = base.project(xy, int(nearest))
+        return self.base.project(xy, int(nearest))
+
+    def update(self, now, xy, scan):
+        """→ (따라갈 추종기, 상태 'clear' / 'detour' / 'blocked'). scan은 지도 좌표 스캔 점 (N,2)."""
+        base = self.base
+        station, _, _ = self.station(xy)
+        self.block_distance = self.obstacle_end_s = None
         if self.detour is not None:
             progress = (station - self.entry_s + base.L / 2) % base.L - base.L / 2
             if progress >= self.exit_distance:
                 detour, self.detour = self.detour, None
                 base.idx = None
-                # 회피 경로 끝은 원래 경로와 같으므로, 추종 중이고 횡오차가 작으면 재진입 대기 없이 이어 간다.
-                _, lateral, _ = base.project(xy, base.nearest(xy))
-                handover(detour, base, abs(lateral) < base.p.reengage_lateral)
-        if scan is None:
-            return None
-
+                handover(detour, base, True)
+        follow = self.detour or base
         points = scan[self.grid.clearance(scan) > base.p.obstacle_known_tol]
-        if self.detour is not None:
-            return None if self.blocked(self.detour, xy, points) else self.detour
-
-        distance, idx = self.tree.query(points)
+        distance, idx = self.tree.query(points) if len(points) else (np.empty(0), np.empty(0, int))
         ahead = (base.s[idx] - station) % base.L
         hit = (distance < self.params.margin) & (ahead < self.lookahead)
+
         if self.future is not None and self.future.done():
             result = self.future.result()
             self.future = None
             self.retry_after = now + 0.3
-            if result is not None and np.any(hit):
+            if result is not None:
                 path, speeds, entry, exit_distance = result
-                candidate = PathTracker(path, speeds, base.p, base.known_clearance, base.steering_lookup)
+                candidate = PathTracker(path, speeds, self.detour_params, base.known_clearance,
+                                        base.steering_lookup)
                 _, lateral, _ = candidate.project(xy, candidate.nearest(xy))
-                if abs(lateral) < base.p.reengage_lateral and not self.blocked(candidate, xy, points):
+                if abs(lateral) < self.accept_lateral and self.blocking(candidate, xy, points)[0] is None:
                     # 회피 경로는 현재 위치 근처에서 원래 경로와 같으므로 추종 상태를 그대로 넘긴다.
-                    handover(base, candidate, True)
+                    handover(follow, candidate, True)
                     self.detour, self.entry_s, self.exit_distance = candidate, entry, exit_distance
-                    return candidate
+                    return candidate, 'detour'
 
-        if np.count_nonzero(hit) < base.p.obstacle_min_points:
-            return base
-        if self.future is None and now >= self.retry_after:
+        if self.detour is not None:
+            block, near = self.blocking(self.detour, xy, points)
+            if block is None:
+                return self.detour, 'detour'
+            hit = hit | near                 # 회피 경로를 막은 점도 다시 계획에 넣는다
+        elif np.count_nonzero(hit) < base.p.obstacle_min_points:
+            return base, 'clear'
+        else:
+            block = float(np.min(ahead[hit]))
+        self.block_distance = block
+        self.obstacle_end_s = float((station + np.max(ahead[hit])) % base.L) if np.any(hit) else None
+        if self.future is None and now >= self.retry_after and np.any(hit):
             # Include the sides of the object and the surrounding returns in
             # validation, even when only part of the object intersects the line.
             self.future = self.executor.submit(self.plan, station, points, idx, ahead, hit)
-        # 물체가 아직 멀면 원래 경로로 다가가며 다시 계획한다. 가까워지면 추종기 장애물 판정이 어차피 해제한다.
-        return base if float(np.min(ahead[hit])) > self.commit_distance else None
+        return follow, 'blocked'
+
+    def blocking(self, tracker, xy, points):
+        """경로 앞 lookahead 안에서 지도 밖 물체가 차 반폭 + obstacle_margin(추종기 장애물 판정과 같은 값)보다
+        가까운 첫 지점까지 거리 → (거리 또는 None, 그 경로를 막는 점 마스크). 계획 때 요구한 여유(self.clearance)
+        보다 작게 두어, 다가가며 물체가 더 보이는 정도로는 회피 경로를 버리지 않는다."""
+        if not len(points):
+            return None, np.zeros(0, bool)
+        station, _, _ = tracker.project(xy, tracker.nearest(xy))
+        offsets = np.arange(0., self.lookahead, 0.05)
+        samples = np.array([tracker.point_at(station + d) for d in offsets])
+        limit = tracker.p.car_half_width + tracker.p.obstacle_margin
+        gap, _ = cKDTree(points).query(samples)
+        near = cKDTree(samples).query(points)[0] < limit
+        first = np.flatnonzero(gap < limit)
+        return (float(offsets[first[0]]) if len(first) else None), near
 
     def blocked(self, tracker, xy, points):
-        """경로 앞 lookahead 안에 지도 밖 물체가 차 반폭 + obstacle_margin(추종기 장애물 판정과 같은 값)보다
-        가까우면 True. 계획 때 요구한 여유(self.clearance)보다 작게 두어, 다가가며 물체가 더 보이는 정도로는
-        회피 경로를 버리지 않는다 (0.25로 두면 0.30으로 만든 경로가 잡음만으로 막힘 판정됐다)."""
-        if not len(points):
-            return False
-        station, _, _ = tracker.project(xy, tracker.nearest(xy))
-        samples = np.array([tracker.point_at(station + d) for d in np.arange(0., self.lookahead, 0.05)])
-        limit = tracker.p.car_half_width + tracker.p.obstacle_margin
-        return bool(np.any(cKDTree(points).query(samples)[0] < limit))
+        return self.blocking(tracker, xy, points)[0] is not None
 
     def plan(self, station, points, indices, ahead, hit):
         """회피 경로 → (경로, 속도, 진입 위치, 회피 구간 길이) 또는 None.
@@ -177,14 +212,16 @@ class LocalAvoidance:
                 # 0.232 m) 함께 보면 그 앞의 물체는 어떤 회피 경로로도 통과하지 못한다.
                 joined = np.flatnonzero(moved | np.roll(moved, 1) | np.roll(moved, -1))
                 kappa = curvature_closed(path)
-                if np.max(np.abs(kappa[joined])) > np.tan(self.params.max_steer) / self.params.wheelbase:
+                if np.max(np.abs(kappa[joined])) > self.curvature_limit:
                     continue
                 if (np.min(self.grid.clearance(segment_points(path, joined))) < self.params.margin
                         or np.min(obstacles.query(segment_points(path, region))[0]) < self.clearance):
                     continue
                 ds = np.linalg.norm(np.roll(path, -1, axis=0) - path, axis=1)
+                in_detour = (distance <= end) | (distance >= base.L - base.ds_mean)
+                limits = np.where(in_detour, np.minimum(base.v, self.detour_speed), base.v)
                 speeds, _ = speed_profile(path, ds, float(base.v.max()), self.params.a_lat,
-                                          self.params.a_acc, self.params.a_dec, 0., limits=base.v)
+                                          self.params.a_acc, self.params.a_dec, 0., limits=limits)
                 candidates.append((info['J'], path, speeds))
             if candidates:
                 _, path, speeds = min(candidates, key=lambda candidate: candidate[0])

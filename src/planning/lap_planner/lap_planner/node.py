@@ -32,6 +32,7 @@ from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
 from lap_planner.course_archive import map_file_for, save_course
 from lap_planner.map_preview import map_png_for, save_map_png
+from lap_planner.premapped import DISPARITY, REQUEST, PremappedSupervisor, SupervisorParams
 from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
@@ -99,6 +100,19 @@ class LapPlanner(Node):
             obstacle_known_tol=f('obstacle_known_tol', 0.10))
         if self.course_mode == 'saved':
             self.tp.speed_step = self.bp.a_acc * max(self.tp.predict_t, 1.0 / self.rate_hz)
+            # premapped는 MAP 제어기 하나로 달린다. 추종기 자체의 해제 조건(횡오차·방향·점프·TF·재진입)은 쓰지 않고,
+            # 위치 추정·장애물·회피 경로 상태에 따라 PremappedSupervisor가 MAP / 감속 / Disparity / 정지를 정한다.
+            for key, value in (('max_lateral', math.inf), ('max_heading_deg', 180.0), ('max_jump', math.inf),
+                               ('tf_max_age', math.inf), ('reengage_time', 0.0), ('reengage_lateral', math.inf)):
+                setattr(self.tp, key, value)
+            self.supervisor = PremappedSupervisor(SupervisorParams(
+                stop_distance=f('approach_stop_distance', 1.2), approach_decel=f('approach_decel', 1.0),
+                approach_min_speed=f('approach_min_speed', 0.35), handoff_time=f('handoff_time', 0.5),
+                rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
+                rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
+            self.avoid_args = dict(accept_lateral=f('detour_accept_lateral', 0.20),
+                                   curvature_ratio=f('detour_curvature_ratio', 1.0),
+                                   detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3))
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
         self.steering_lookup = None
         if self.enable_repeat:
@@ -152,6 +166,9 @@ class LapPlanner(Node):
         self.pub_lap = self.create_publisher(Int32, '/lap', 10)
         self.pub_drive = self.create_publisher(AckermannDriveStamped, '/repeat/drive', 10)
         self.pub_active = self.create_publisher(Bool, '/repeat/active', 10)
+        self.pub_request = self.create_publisher(String, '/lap_planner/request', 10)   # premapped 상태 → mode_manager
+        self.control_source = None      # mode_manager가 고른 명령 출처 (joy_hold = 조이스틱이 주행을 막음)
+        self.create_subscription(String, '/source', lambda m: setattr(self, 'control_source', m.data), 10)
 
         if self.course_mode in ('mapping', 'saved'):
             from track_slam.msg import FrozenCourse
@@ -172,7 +189,7 @@ class LapPlanner(Node):
                 course, path, speeds = load_course(self.course_file, self.map_frame)
                 grid = GridMap.from_msg(course.grid)
                 self.install_tracker(path, np.minimum(speeds, self.bp.v_cap), grid)
-                self.avoidance = LocalAvoidance(self.tracker, grid, self.bp)
+                self.avoidance = LocalAvoidance(self.tracker, grid, self.bp, **self.avoid_args)
                 self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
                 self.fsm.load_course()
                 self.course_pub = self.create_publisher(FrozenCourse, '/track_slam/course_snapshot', latched)
@@ -424,6 +441,54 @@ class LapPlanner(Node):
     def publish_active(self, active):
         self.pub_active.publish(Bool(data=bool(active)))
 
+    def step_saved(self, now, now_ros, pose):
+        """저장 코스(premapped) 한 주기: 회피 상태 → 상태 기계 → MAP 명령 또는 mode_manager 요청."""
+        sup = self.supervisor
+        loc_ok = (pose is not None and self.localization_ok and self.localization_stamp is not None
+                  and 0 <= (now_ros - self.localization_stamp).nanoseconds * 1e-9 < self.localization_max_age)
+        scan = self.scan_xy if (self.scan_stamp is not None and 0 <= (now_ros - self.scan_stamp).nanoseconds * 1e-9
+                                < self.scan_max_age) else None
+        ready = loc_ok and scan is not None
+        why = '' if ready else ('위치 추정 무효' if not loc_ok else f'스캔 {self.scan_max_age:.1f} s 넘게 없음')
+        follow, status = self.selected_tracker or self.tracker, 'clear'
+        station = lateral = heading = 0.0
+        if ready:
+            x, y, yaw, age = pose
+            follow, status = self.avoidance.update(now, (x, y), scan)
+            station, lateral, path_yaw = self.avoidance.station((x, y))
+            heading = (yaw - path_yaw + math.pi) % (2 * math.pi) - math.pi
+        av = self.avoidance
+        stuck_end = ((av.entry_s + av.exit_distance) if av.detour is not None else station + 0.3) % self.tracker.L
+        state, cap, changed = sup.step(now, ready, status, av.block_distance, av.obstacle_end_s, self.speed,
+                                       station, lateral, heading, self.tracker.L, why,
+                                       can_move=self.control_source != 'joy_hold', stuck_end_s=stuck_end)
+        if changed:
+            self.get_logger().info(f'[premapped] → {state}: {changed}')
+            if state != DISPARITY and self.selected_tracker is not None:
+                self.selected_tracker.idx = None      # Disparity·정지 뒤에는 가까운 점을 전체에서 다시 찾는다
+        self.pub_request.publish(String(data=REQUEST[state]))
+        if state not in ('MAP', 'APPROACH'):
+            self.publish_active(False)
+            return
+        x, y, yaw, age = pose
+        if follow is not self.selected_tracker:
+            previous, self.selected_tracker = self.selected_tracker, follow
+            follow.idx = None
+            self.pub_path.publish(make_path(follow.P, self.map_frame, now_ros.to_msg()))
+            if follow is self.avoidance.detour:
+                self.get_logger().info('SQP 회피 경로 적용')
+            elif previous is not None:
+                self.get_logger().info('센터라인 복귀')
+        v, steer, _, _, _ = follow.step(now, x, y, yaw, self.speed, self.steer, age, None)
+        out = AckermannDriveStamped()
+        out.header.stamp = now_ros.to_msg()
+        out.header.frame_id = self.base_frame
+        out.drive.speed = float(min(v, cap))
+        out.drive.steering_angle = float(steer)
+        self.pub_drive.publish(out)
+        self.publish_active(True)
+        self.active_time += 1.0 / self.rate_hz
+
     def step(self):
         self.tick += 1
         now_ros = self.get_clock().now()
@@ -472,7 +537,9 @@ class LapPlanner(Node):
                 self.finish_build()
 
         st = self.fsm.state
-        if st == REPEAT and self.tracker is not None:
+        if st == REPEAT and self.tracker is not None and self.avoidance is not None:
+            self.step_saved(now, now_ros, pose)
+        elif st == REPEAT and self.tracker is not None:
             pose_usable = (self.localization_ok and self.localization_stamp is not None
                            and 0 <= (now_ros - self.localization_stamp).nanoseconds * 1e-9
                            < self.localization_max_age)
@@ -488,33 +555,9 @@ class LapPlanner(Node):
                     if -0.05 <= now - stamp <= self.lane_path_timeout and len(points) >= 2
                 ]
                 tracker = self.tracker
-                if self.avoidance is not None:
-                    scan = self.scan_xy if (self.scan_stamp is not None
-                            and 0 <= (now_ros - self.scan_stamp).nanoseconds * 1e-9
-                            < self.scan_max_age) else None
-                    tracker = self.avoidance.update(now, (x, y), scan)
-                    if tracker is None:
-                        if self.selected_tracker is not None:
-                            self.selected_tracker.active = False
-                            self.selected_tracker.healthy_since = None
-                        if not self.avoidance_waiting:
-                            self.get_logger().info('MAP 대기: 유효한 LiDAR 또는 검증된 회피 경로 필요')
-                        self.avoidance_waiting = True
-                        self.publish_active(False)
-                        return
-                    self.avoidance_waiting = False
-                    if tracker is not self.selected_tracker:
-                        previous = self.selected_tracker
-                        self.selected_tracker = tracker
-                        self.pub_path.publish(make_path(tracker.P, self.map_frame, now_ros.to_msg()))
-                        if tracker is self.avoidance.detour:
-                            self.get_logger().info('SQP 회피 경로 적용')
-                        elif previous is not None:
-                            self.get_logger().info('센터라인 복귀')
                 v, s, active, reason, changed = tracker.step(
                     now, x, y, yaw, self.speed, self.steer, age, self.scan_xy,
-                    lane_edges=lane_edges, lane_required=self.avoidance is None and self.mode == 'LANE',
-                    check_route_lanes=self.avoidance is not None)
+                    lane_edges=lane_edges, lane_required=self.mode == 'LANE')
                 out = AckermannDriveStamped()
                 out.header.stamp = now_ros.to_msg()
                 out.header.frame_id = self.base_frame
@@ -538,7 +581,9 @@ class LapPlanner(Node):
             self.pub_lap.publish(Int32(data=self.recorder.laps))
             if self.recorder.started:
                 self.pub_rec.publish(make_path(self.recorder.preview_xy(), self.map_frame, now_ros.to_msg()))
-            if st == REPEAT and self.tracker is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
+            if self.avoidance is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
+                self.get_logger().info(f'[premapped] {self.supervisor.state} ({self.supervisor.reason})')
+            elif st == REPEAT and self.tracker is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
                 self.get_logger().info(
                     f'[REPEAT] {"사용" if self.tracker.active else "대기"} ({self.tracker.reason}), '
                     f'누적 사용 {self.active_time:.1f} s')

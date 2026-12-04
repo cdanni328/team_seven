@@ -129,6 +129,7 @@ PlanResult plan(const std::vector<float> & ranges, double angle_min, double angl
   long sel;
   if (best_e > best_b) {
     sel = (best_b + best_e) / 2;
+    out.found = true;
   } else {
     sel = static_cast<long>(std::distance(proc.begin(), std::max_element(proc.begin(), proc.end())));
   }
@@ -240,6 +241,43 @@ Command follow_gap(const PlanResult & pr, double speed, const Params & p)
     std::min(p.max_speed, std::max(p.v_min, v_curve)),
     clampd(std::atan(p.wheelbase * k), -p.max_steer, p.max_steer)
   };
+}
+
+bool arc_clear(
+  const std::vector<float> & ranges, double angle_min, double angle_inc, double steering,
+  const Params & p, double half_width)
+{
+  const double k = std::tan(steering) / p.wheelbase;
+  struct Pose {double x, y, c, s;};
+  std::vector<Pose> poses;   // 후륜축 자세 (현재 자리 s = 0은 빼고)
+  for (double t = 0.05; t <= p.pass_check_dist + 1e-9; t += 0.05) {
+    const double th = k * t;
+    const double x = std::abs(k) < 1e-6 ? t : std::sin(th) / k;
+    const double y = std::abs(k) < 1e-6 ? 0.0 : (1.0 - std::cos(th)) / k;
+    poses.push_back({x, y, std::cos(th), std::sin(th)});
+  }
+  const double reach = p.pass_check_dist + p.body_front + half_width + 0.05;
+  for (size_t i = 0; i < ranges.size(); ++i) {
+    const double r = ranges[i];
+    if (!valid_range(r)) {
+      continue;
+    }
+    const double a = angle_min + static_cast<double>(i) * angle_inc;
+    const double px = p.lidar_x + r * std::cos(a);   // 후륜축 기준
+    const double py = r * std::sin(a);
+    if (std::hypot(px, py) > reach) {
+      continue;
+    }
+    for (const auto & q : poses) {
+      const double dx = px - q.x, dy = py - q.y;
+      const double bx = q.c * dx + q.s * dy;
+      const double by = -q.s * dx + q.c * dy;
+      if (bx >= p.body_rear && bx <= p.body_front && std::abs(by) < half_width) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 double obstacle_speed_limit(

@@ -23,6 +23,8 @@ CONTROLLER_LABELS = {
     'lane': ('Camera lane', (1.0, 0.85, 0.20)),
     'stop': ('STOP', (1.0, 0.35, 0.30)),
     'recover': ('REVERSE', (1.0, 0.45, 0.90)),
+    'map': ('MAP', (0.35, 0.65, 1.0)),
+    'approach': ('MAP slow (SQP retry)', (0.55, 0.55, 1.0)),
     'joy_hold': ('JOYSTICK HOLD', (1.0, 0.60, 0.25)),
 }
 
@@ -34,11 +36,11 @@ class ModeManager(Node):
         kw = {}
         for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz',
-                  'duct_speed_limit', 'start_wait_timeout', 'recovery_wait', 'recovery_speed', 'recovery_distance',
-                  'recovery_timeout', 'rear_offset', 'rear_margin', 'rear_half_width']:
+                  'duct_speed_limit', 'request_timeout', 'reverse_wait', 'reverse_speed', 'max_reverse',
+                  'passable_confirm', 'passable_timeout', 'rear_offset', 'rear_margin', 'rear_half_width']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
-        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only']:
+        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only', 'use_request']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
         kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()
@@ -59,7 +61,6 @@ class ModeManager(Node):
         self.lane, self.lane_t = None, -1e9
         self.repeat, self.repeat_t = None, -1e9
         self.speed_limit, self.speed_limit_t = 0.0, -1e9
-        self.localized_t = -1e9
         self.create_subscription(LaserScan, self.declare_parameter('scan_topic', '/scan').value,
                                  self.on_scan, qos_profile_sensor_data)
         self.create_subscription(AckermannDriveStamped, '/duct/drive', self.on_duct, 10)
@@ -70,9 +71,12 @@ class ModeManager(Node):
         self.create_subscription(Bool, '/repeat/active', self.on_repeat_active, 10)
         if self.p.wait_for_repeat:
             self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
-        if self.p.start_wait_timeout > 0:
-            # 출발 대기 해제는 지도 위치 추정이 정상일 때만 (위치를 못 잡아 MAP이 없는 경우와 구분)
-            self.create_subscription(Bool, '/track_slam/localization_ok', self.on_localization, 10)
+        self.request, self.request_t = None, -1e9
+        self.passable, self.passable_t = False, -1e9
+        if self.p.use_request:
+            # premapped: lap_planner 상태 기계의 요청과 Disparity 통과 가능 여부로 명령을 고른다
+            self.create_subscription(String, '/lap_planner/request', self.on_request, 10)
+            self.create_subscription(Bool, '/duct/passable', self.on_passable, 10)
         if self.require_speed_limit:
             self.create_subscription(Float32, '/control/speed_limit', self.on_speed_limit, 10)
         if self.require_joystick:
@@ -101,9 +105,11 @@ class ModeManager(Node):
     def on_joy_mode(self, msg):
         self.joy_mode, self.joy_mode_t = str(msg.data).lower(), time.monotonic()
 
-    def on_localization(self, msg):
-        if msg.data:
-            self.localized_t = time.monotonic()
+    def on_request(self, msg):
+        self.request, self.request_t = str(msg.data), time.monotonic()
+
+    def on_passable(self, msg):
+        self.passable, self.passable_t = bool(msg.data), time.monotonic()
 
     def on_speed_limit(self, msg):
         self.speed_limit, self.speed_limit_t = max(0.0, float(msg.data)), time.monotonic()
@@ -148,8 +154,13 @@ class ModeManager(Node):
                 else:
                     self.get_logger().warn(f'■ 자율주행 정지: {why}')
                 self.last_armed = armed
-        localized = now - self.localized_t < 0.5
-        v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit, armed=armed, localized=localized)
+        if self.p.use_request:
+            request = self.request if now - self.request_t < self.p.request_timeout else None
+            passable = self.passable and now - self.passable_t < self.p.passable_timeout
+            v, s, mode, switched = self.logic.step_request(now, scan, duct, repeat, limit, request, passable,
+                                                           armed=armed)
+        else:
+            v, s, mode, switched = self.logic.step(now, scan, duct, lane, repeat, limit, armed=armed)
         if self.logic.notice:
             self.get_logger().warn(f'{self.logic.notice}  ({now - self.t0:.1f}초)')
         out = AckermannDriveStamped()
