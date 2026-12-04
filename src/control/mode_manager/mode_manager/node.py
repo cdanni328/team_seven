@@ -39,6 +39,7 @@ class ModeManager(Node):
                   'duct_speed_limit', 'request_timeout', 'reverse_wait', 'reverse_speed', 'max_reverse',
                   'passable_confirm', 'passable_timeout', 'rear_offset', 'rear_margin', 'rear_half_width']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
+        kw['max_reverse_cycles'] = int(self.declare_parameter('max_reverse_cycles', int(d.max_reverse_cycles)).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
         for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only', 'use_request']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)

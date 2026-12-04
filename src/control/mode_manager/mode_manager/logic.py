@@ -51,6 +51,7 @@ class Params:
         self.reverse_wait = 0.5         # Disparity에서 멈춘 채 통과 불가가 이만큼 이어지면 후진 [s]
         self.reverse_speed = 0.3        # [m/s]
         self.max_reverse = 1.0          # Disparity 한 번에 후진할 수 있는 거리 합 [m]
+        self.max_reverse_cycles = 3     # 한 번의 Disparity에서 후진을 시작할 수 있는 횟수 (전진→막힘→후진 반복 방지)
         self.passable_confirm = 0.15    # 통과 가능이 이만큼 이어져야 전진 [s]
         self.passable_timeout = 0.25    # /duct/passable이 이보다 오래되면 통과 불가로 본다 [s]
         self.rear_offset = 0.40         # LiDAR에서 차 뒤끝까지 [m] (이 안쪽 반사점은 차체로 보고 무시)
@@ -124,6 +125,7 @@ class ModeLogic:
         self.disp_since = None          # 통과 불가로 멈춘 시각
         self.pass_since = None          # 통과 가능이 시작된 시각
         self.reversed = 0.0             # 이번 Disparity에서 후진한 거리 합 [m]
+        self.reverse_count = 0          # 이번 Disparity에서 후진을 시작한 횟수
 
     def reset_repeat_authorization(self):
         self.used_repeat = False
@@ -208,8 +210,9 @@ class ModeLogic:
         self.notice = None
         front_blocked = speed_limit is not None and speed_limit <= 0.0
         if request in ('map', 'approach'):         # MAP으로 돌아갔을 때만 초기화 (잠깐의 정지 요청에는 후진 한도 유지)
-            if self.disp_state != 'wait' or self.reversed:
+            if self.disp_state != 'wait' or self.reversed or self.reverse_count:
                 self.disp_state, self.disp_since, self.pass_since, self.reversed = 'wait', None, None, 0.0
+                self.reverse_count = 0
         if not armed or request in (None, 'stop'):
             cmd, self.source, limit = (0.0, self.steer), 'stop', 0.0
         elif request in ('map', 'approach'):
@@ -284,8 +287,12 @@ class ModeLogic:
         return (0.0, self.steer), 0.0
 
     def _start_reverse(self, scan, why):
+        if self.reverse_count >= self.p.max_reverse_cycles:
+            self.notice = f'Disparity {why}, 후진을 이미 {self.reverse_count}번 시작함 → 반복 방지로 정지하고 대기'
+            return 'hold'
         if self.reversed < self.p.max_reverse and rear_clear(scan, self.p):
-            self.notice = f'Disparity {why} → 천천히 후진하며 통과 가능 확인'
+            self.reverse_count += 1
+            self.notice = f'Disparity {why} → 천천히 후진하며 통과 가능 확인 ({self.reverse_count}번째)'
             return 'reverse'
         self.notice = f'Disparity {why}, 후진 불가(한도 또는 뒤쪽 장애물) → 정지'
         return 'hold'

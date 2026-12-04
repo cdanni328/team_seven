@@ -107,11 +107,13 @@ class LapPlanner(Node):
                 setattr(self.tp, key, value)
             self.supervisor = PremappedSupervisor(SupervisorParams(
                 stop_distance=f('approach_stop_distance', 1.2), approach_decel=f('approach_decel', 1.0),
+                near_distance=f('approach_near_distance', 0.8),
                 approach_min_speed=f('approach_min_speed', 0.35), handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
             wall_margin = f('detour_wall_margin', -1.0)     # 음수 = 경로 생성 여유(car_half_width + safety_margin)
             block_margin = f('detour_block_margin', -1.0)   # 음수 = 추종기 obstacle_margin
+            body_front = f('detour_body_front', -1.0)       # 음수 = 차체 모서리 검사 안 함
             self.avoid_args = dict(accept_lateral=f('detour_accept_lateral', 0.20),
                                    curvature_ratio=f('detour_curvature_ratio', 1.0),
                                    detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3),
@@ -119,7 +121,9 @@ class LapPlanner(Node):
                                    wall_margin=None if wall_margin < 0 else wall_margin,
                                    cell_pad=f('detour_cell_pad', 0.04),
                                    block_margin=None if block_margin < 0 else block_margin,
-                                   obstacle_depth=f('detour_obstacle_depth', 0.0))
+                                   obstacle_depth=f('detour_obstacle_depth', 0.0),
+                                   rejoin_distance=f('detour_rejoin_distance', 1.8),
+                                   body=None if body_front < 0 else (f('detour_body_rear', 0.08), body_front))
             # 회피 계획에 쓰는 지도의 벽 팽창 칸 수. 기본 1칸(경로 생성과 같음)은 여유에 5~7 cm를 더 붙인다
             self.detour_map_inflate = int(dp('detour_map_inflate', 1).value)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
@@ -493,6 +497,10 @@ class LapPlanner(Node):
             self.get_logger().info(f'[premapped] → {state}: {changed}')
             if state != DISPARITY and self.selected_tracker is not None:
                 self.selected_tracker.idx = None      # Disparity·정지 뒤에는 가까운 점을 전체에서 다시 찾는다
+            if state == DISPARITY:
+                # 이 회피 경로로 진행하지 못해 넘겼으므로 버린다. MAP 복귀는 (후진하며) 새로 만든 경로로만 한다.
+                # 버리지 않으면 같은 경로가 '멈춘 상태에서 SQP 경로 있음'으로 곧바로 MAP을 다시 불러 1초마다 반복했다.
+                self.avoidance.reset()
         self.pub_request.publish(String(data=REQUEST[state]))
         if state not in ('MAP', 'APPROACH'):
             self.publish_active(False)

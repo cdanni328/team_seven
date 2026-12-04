@@ -19,18 +19,21 @@ def test_stop_until_ready_then_map():
     assert state == MAP and math.isinf(cap) and why
 
 
-def test_blocked_slows_to_stop_point_then_hands_to_disparity():
+def test_blocked_slows_then_creeps_until_safety_stop_then_hands_to_disparity():
     sup = PremappedSupervisor()
     step(sup, 0.)
     state, cap, _ = step(sup, 0.1, 'blocked', block=3.0, end=8.0, speed=1.5, station=5.0)
     assert state == APPROACH and cap == pytest.approx(math.sqrt(2 * 1.0 * (3.0 - 1.2)))
     _, cap, _ = step(sup, 0.2, 'blocked', block=1.25, end=8.0, speed=0.4, station=6.7)
-    assert cap == sup.p.approach_min_speed                   # 멈출 곳 전까지는 최소 속도
-    _, cap, _ = step(sup, 0.3, 'blocked', block=1.15, end=8.0, speed=0.0, station=6.8)
-    assert cap == 0.0
-    state, _, _ = step(sup, 0.6, 'blocked', block=1.15, end=8.0, speed=0.0, station=6.8)
+    assert cap == sup.p.approach_min_speed
+    _, cap, _ = step(sup, 0.3, 'blocked', block=0.6, end=8.0, speed=0.35, station=7.3)
+    assert cap == sup.p.approach_min_speed                   # stop_distance 안에서도 멈추지 않고 기어간다
+    # 정면 안전 정지로 막힌 곳 바로 앞(near_distance 안)에서 멈춤
+    state, cap, _ = step(sup, 0.4, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
+    assert state == APPROACH and cap == sup.p.approach_min_speed
+    state, _, _ = step(sup, 0.7, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
     assert state == APPROACH                                 # 0.5 s 전에는 아직 SQP 재시도
-    state, cap, why = step(sup, 0.85, 'blocked', block=1.15, end=8.0, speed=0.0, station=6.8)
+    state, cap, why = step(sup, 0.95, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
     assert state == DISPARITY and cap == 0.0 and 'Disparity' in why
     # SQP 경로가 생기면 감속을 풀고 MAP
     sup2 = PremappedSupervisor()
@@ -42,8 +45,8 @@ def test_blocked_slows_to_stop_point_then_hands_to_disparity():
 def test_disparity_returns_to_map_after_passing_or_on_sqp_while_stopped():
     sup = PremappedSupervisor()
     step(sup, 0.)
-    step(sup, 0.1, 'blocked', block=1.1, end=8.0, speed=0.0, station=6.8)
-    step(sup, 0.7, 'blocked', block=1.1, end=8.0, speed=0.0, station=6.8)
+    step(sup, 0.1, 'blocked', block=0.5, end=8.0, speed=0.0, station=6.8)
+    step(sup, 0.7, 'blocked', block=0.5, end=8.0, speed=0.0, station=6.8)
     assert sup.state == DISPARITY
     # 장애물 옆을 지나는 중이거나 경로에서 멀면 그대로
     assert step(sup, 1.0, 'clear', speed=1.0, station=8.2, lateral=0.1)[0] == DISPARITY
@@ -52,8 +55,8 @@ def test_disparity_returns_to_map_after_passing_or_on_sqp_while_stopped():
     state, cap, why = step(sup, 1.7, 'clear', speed=1.0, station=8.8, lateral=0.1)
     assert state == MAP and math.isinf(cap) and '경로 복귀' in why
     # 다시 Disparity → 후진 중(속도 < 0)에 SQP 경로가 생기면 MAP, 달리는 중이면 무시
-    step(sup, 2.0, 'blocked', block=1.1, end=12.0, speed=0.0, station=10.8)
-    step(sup, 2.6, 'blocked', block=1.1, end=12.0, speed=0.0, station=10.8)
+    step(sup, 2.0, 'blocked', block=0.5, end=12.0, speed=0.0, station=10.8)
+    step(sup, 2.6, 'blocked', block=0.5, end=12.0, speed=0.0, station=10.8)
     assert sup.state == DISPARITY
     assert step(sup, 2.7, 'detour', speed=0.8, station=11.0, lateral=0.3)[0] == DISPARITY
     assert step(sup, 2.8, 'detour', speed=-0.05, station=10.6)[0] == MAP
@@ -62,8 +65,8 @@ def test_disparity_returns_to_map_after_passing_or_on_sqp_while_stopped():
 def test_lap_wraparound_for_obstacle_end():
     sup = PremappedSupervisor()
     step(sup, 0.)
-    step(sup, 0.1, 'blocked', block=1.1, end=0.3, speed=0.0, station=24.0)
-    step(sup, 0.7, 'blocked', block=1.1, end=0.3, speed=0.0, station=24.0)
+    step(sup, 0.1, 'blocked', block=0.5, end=0.3, speed=0.0, station=24.0)
+    step(sup, 0.7, 'blocked', block=0.5, end=0.3, speed=0.0, station=24.0)
     assert step(sup, 1.0, 'clear', station=24.9, lateral=0.0)[0] == DISPARITY   # 아직 끝(0.3) 전
     assert step(sup, 1.5, 'clear', station=0.9, lateral=0.0)[0] == MAP          # 출발선을 넘어 0.8 + 0.5 지점 지남
 

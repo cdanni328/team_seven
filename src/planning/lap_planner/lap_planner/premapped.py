@@ -5,7 +5,8 @@
 
   MAP        원래 경로나 SQP 회피 경로를 추종
   APPROACH   경로 앞이 막혔는데 회피 경로가 아직 없음 → MAP으로 감속하며 다가가고, 그동안 SQP를 계속 시도
-             (막힌 곳 stop_distance 앞에서 멈추는 속도 상한). 회피 경로가 생기면 MAP
+             (막힌 곳 stop_distance 앞까지 approach_min_speed로 줄이고, 그 뒤에도 그 속도로 기어간다. 멈추는 것은
+             충돌 직전의 정면 안전 정지뿐). 회피 경로가 생기면 MAP
   DISPARITY  APPROACH에서 차가 멈췄는데도 회피 경로가 없거나, MAP 중에 stuck_time 넘게 멈춰 있음(정면 안전 정지
              등으로 경로를 진행할 수 없음) → 반응형(Disparity)에 넘긴다.
              통과 가능 판단·후진은 mode_manager가 한다. 장애물 끝을 지나 원래 경로로 돌아오거나,
@@ -22,7 +23,8 @@ REQUEST = {MAP: 'map', APPROACH: 'approach', DISPARITY: 'disparity', STOP: 'stop
 
 class SupervisorParams:
     def __init__(self, **kw):
-        self.stop_distance = 1.2        # 막힌 곳보다 이만큼 앞(차 기준점)에서 멈춘다 [m]. SQP는 물체 앞 ~1.2 m 이상 필요
+        self.stop_distance = 1.2        # 막힌 곳보다 이만큼 앞(차 기준점)까지 approach_min_speed로 줄인다 [m]
+        self.near_distance = 0.8        # 막힌 곳이 이보다 가까울 때 멈추면 정면 안전 정지로 보고 handoff_time 뒤 넘긴다 [m]
         self.approach_decel = 1.0       # 다가갈 때 감속 [m/s^2]
         self.approach_min_speed = 0.35  # 멈출 곳 전까지 최소 속도 [m/s]
         self.handoff_speed = 0.05       # 이보다 느리면 멈춘 것으로 본다 [m/s]
@@ -48,12 +50,13 @@ class PremappedSupervisor:
         self.reason = '시작: 위치 추정 대기'
 
     def approach_speed(self, block_distance):
-        """막힌 곳까지 거리 → stop_distance 앞에서 멈추는 속도 상한."""
+        """막힌 곳까지 거리 → stop_distance 앞에서 approach_min_speed가 되는 속도 상한. 그 안에서도 0으로 하지 않고
+        approach_min_speed로 기어가며 SQP를 시도한다 (멈추는 것은 mode_manager의 정면 안전 정지)."""
         if block_distance is None:
             return self.p.approach_min_speed
         room = block_distance - self.p.stop_distance
-        if room <= 0.02:
-            return 0.0
+        if room <= 0.0:
+            return self.p.approach_min_speed
         return max(self.p.approach_min_speed, math.sqrt(2.0 * self.p.approach_decel * room))
 
     def step(self, now, ready, status, block_distance, obstacle_end_s, speed, station, lateral,
@@ -101,8 +104,8 @@ class PremappedSupervisor:
             return self._set(MAP, 'SQP 회피 경로 적용' if status == 'detour' else '경로 앞 비어 있음',
                              before, inf=True)
         cap = self.approach_speed(block_distance)
-        # 멈출 지점에 와서 멈췄으면 handoff_time, 그 전에 멈췄으면(출발 직후 가속 전, 정면 안전 정지 등) stuck_time
-        at_stop = block_distance is not None and block_distance <= p.stop_distance + 0.15
+        # 막힌 곳 바로 앞에서 멈췄으면(정면 안전 정지) handoff_time, 그 전에 멈췄으면(출발 직후 가속 전 등) stuck_time
+        at_stop = block_distance is not None and block_distance <= p.near_distance
         wait = p.handoff_time if at_stop else p.stuck_time
         if self.state == APPROACH and self.stopped_since is not None and now - self.stopped_since >= wait:
             self.stopped_since = None

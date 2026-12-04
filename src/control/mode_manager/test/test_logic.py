@@ -253,3 +253,19 @@ def test_disparity_reverse_has_limit_and_respects_rear():
     lg = ModeLogic(Params(use_request=True))
     _req(lg, 0., 1.0, 'disparity', False, scan=REAR_WALL)   # 뒤에 벽 → 후진하지 않음
     assert lg.disp_state == 'hold' and lg.speed == 0.
+
+
+def test_disparity_forward_blocked_reverse_loop_is_capped():
+    # 전진 → 막혀 정지 → 후진 → 통과 가능 → 전진 ... 이 max_reverse_cycles번 넘게 반복되면 정지하고 대기한다.
+    lg = ModeLogic(Params(use_request=True, max_reverse=10.0, max_reverse_cycles=2))
+    t, _ = _req(lg, 0., 0.6, 'disparity', False)
+    assert lg.source == 'recover' and lg.reverse_count == 1
+    for cycle in range(2):
+        t, _ = _req(lg, t, 0.3, 'disparity', True)          # 통과 가능 → 전진
+        assert lg.disp_state == 'forward'
+        t, _ = _req(lg, t, 1.0, 'disparity', False)         # 막혀서 멈춘 뒤 reverse_wait
+        if cycle == 0:
+            assert lg.source == 'recover' and lg.reverse_count == 2
+    assert lg.disp_state == 'hold' and lg.source == 'stop' and lg.reverse_count == 2
+    t, _ = _req(lg, t, 0.2, 'map', True)                    # MAP으로 돌아가면 횟수도 초기화
+    assert lg.reverse_count == 0

@@ -38,6 +38,7 @@ mode_manager:
     reverse_wait: 0.5         # [s]
     reverse_speed: 0.3        # [m/s]
     max_reverse: 1.0          # [m]
+    max_reverse_cycles: 3     # 한 번의 Disparity에서 후진 시작 횟수 상한 (전진→막힘→후진 반복 방지)
     passable_confirm: 0.15    # [s]
     passable_timeout: 0.25    # [s]
     rear_offset: 0.40         # [m] 실측 (LiDAR → 차 뒤끝)
