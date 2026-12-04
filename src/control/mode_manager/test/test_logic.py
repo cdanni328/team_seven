@@ -288,3 +288,16 @@ def test_disparity_keeps_going_through_flickering_passable():
     assert all(src == 'duct' for src in sources)
     t, (v, *_) = _req(lg, t, 0.5, 'disparity', True, limit=0.0)   # 정면 안전 정지는 유지 시간과 관계없이 적용
     assert v == 0.
+
+
+def test_disparity_treats_crawl_only_speed_limit_as_blocked():
+    # 정면 속도 상한이 실차가 움직일 수 있는 최저 속도보다 낮으면 전진하지 않고 후진으로 넘어간다 (ESC 데드밴드).
+    lg = ModeLogic(Params(use_request=True, min_drive_speed=0.3))
+    t, _ = _req(lg, 0., 0.3, 'disparity', True, limit=0.2)
+    assert lg.disp_state != 'forward' and lg.source == 'stop'
+    t, _ = _req(lg, t, 0.6, 'disparity', True, limit=0.2)
+    assert lg.source == 'recover'
+    t, _ = _req(lg, t, 0.5, 'disparity', True, limit=1.0)        # 물러나서 상한이 충분해지면 전진
+    assert lg.disp_state == 'forward' and lg.source == 'duct'
+    t, _ = _req(lg, t, 0.2, 'disparity', True, limit=0.1)        # 전진 중이라도 상한이 너무 낮으면 유지 시간과 관계없이 멈춤
+    assert lg.source == 'stop'

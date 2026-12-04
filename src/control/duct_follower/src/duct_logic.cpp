@@ -292,4 +292,29 @@ double obstacle_speed_limit(
   return std::sqrt(2.0 * p.a_brake * std::max(0.0, front - p.stop_margin));
 }
 
+double clear_steering(
+  const std::vector<float> & ranges, double angle_min, double angle_inc, double steering,
+  const Params & p, double half_width)
+{
+  if (arc_clear(ranges, angle_min, angle_inc, steering, p, half_width)) {
+    return steering;
+  }
+  if (!(p.steer_search_step > 0.0)) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+  const double first = steering >= 0.0 ? 1.0 : -1.0;
+  for (double delta = p.steer_search_step; delta <= 2.0 * p.max_steer + 1e-9; delta += p.steer_search_step) {
+    for (const double sign : {first, -first}) {
+      const double s = steering + sign * delta;
+      if (std::abs(s) > p.max_steer + 1e-9) {
+        continue;
+      }
+      if (arc_clear(ranges, angle_min, angle_inc, s, p, half_width)) {
+        return s;
+      }
+    }
+  }
+  return std::numeric_limits<double>::quiet_NaN();
+}
+
 }  // namespace duct_follower

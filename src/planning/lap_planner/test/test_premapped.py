@@ -90,3 +90,16 @@ def test_approach_stop_far_from_obstacle_waits_longer():
     step(sup, 0.1, 'blocked', block=2.7, end=4.0, speed=0.0)       # 출발 직후: 아직 가속 전
     assert step(sup, 0.7, 'blocked', block=2.7, end=4.0, speed=0.0)[0] == APPROACH
     assert step(sup, 1.15, 'blocked', block=2.7, end=4.0, speed=0.0)[0] == DISPARITY   # stuck_time(1 s) 뒤
+
+
+def test_hold_distance_stops_before_getting_too_close_for_sqp():
+    from lap_planner.premapped import SupervisorParams
+    sup = PremappedSupervisor(SupervisorParams(hold_distance=1.0, near_distance=1.2))
+    step(sup, 0.)
+    _, cap, _ = step(sup, 0.1, 'blocked', block=1.1, end=8.0, speed=0.35, station=6.9)
+    assert cap == sup.p.approach_min_speed                       # hold 전까지는 기어감
+    _, cap, _ = step(sup, 0.2, 'blocked', block=0.98, end=8.0, speed=0.3, station=7.0)
+    assert cap == 0.0                                            # hold 안에서는 멈춤
+    step(sup, 0.3, 'blocked', block=0.98, end=8.0, speed=0.0, station=7.0)
+    state, _, _ = step(sup, 0.85, 'blocked', block=0.98, end=8.0, speed=0.0, station=7.0)
+    assert state == DISPARITY                                    # near_distance 안이라 handoff_time 뒤 넘김

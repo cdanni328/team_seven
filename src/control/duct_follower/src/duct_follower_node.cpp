@@ -53,6 +53,7 @@ public:
     p_.l1_min = declare_parameter("l1_min", p_.l1_min);
     p_.l1_max = declare_parameter("l1_max", p_.l1_max);
     p_.pass_check_dist = declare_parameter("pass_check_dist", p_.pass_check_dist);
+    p_.steer_search_step = declare_parameter("steer_search_step", p_.steer_search_step);
     p_.lidar_x = declare_parameter("lidar_x", p_.lidar_x);
     p_.body_rear = declare_parameter("body_rear", p_.body_rear);
     p_.body_front = declare_parameter("body_front", p_.body_front);
@@ -167,6 +168,7 @@ private:
       else if (n == "a_lat") {p_.a_lat = prm.as_double();}
       else if (n == "a_brake") {p_.a_brake = prm.as_double();}
       else if (n == "pass_check_dist") {p_.pass_check_dist = prm.as_double();}
+      else if (n == "steer_search_step") {p_.steer_search_step = prm.as_double();}
       else if (n == "stop_margin") {p_.stop_margin = prm.as_double();}
       else if (n == "predict_t") {predict_t_ = prm.as_double();}
     }
@@ -217,8 +219,15 @@ private:
             guide_ranges, guide->angle_min, guide->angle_increment, p_);
           cmd = duct_follower::follow_gap(gap, speed_now_, p_);
           publish_marker(gap);
-          passable = gap.found && duct_follower::arc_clear(
-            guide_ranges, guide->angle_min, guide->angle_increment, cmd.steering, p_, p_.car_half_w);
+          // 고른 조향으로 차체가 못 지나가면 가까운 조향 중 지나갈 수 있는 것으로 바꾼다 (steer_search_step > 0).
+          // 실차(1204_1803)에서 박스 바로 옆을 직진하려다 통과 불가로 멈췄는데, 조금 더 꺾으면 지나갈 수 있었다.
+          const double steer = gap.found ? duct_follower::clear_steering(
+            guide_ranges, guide->angle_min, guide->angle_increment, cmd.steering, p_, p_.car_half_w) :
+            std::numeric_limits<double>::quiet_NaN();
+          passable = std::isfinite(steer);
+          if (passable) {
+            cmd.steering = steer;
+          }
         }
       }
     }

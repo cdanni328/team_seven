@@ -167,3 +167,39 @@ def test_premapped_margins_pass_box_centred_in_narrowest_track():
             planner.close()
     assert results['default'] is None
     assert results['premapped'] is not None
+
+
+def test_zigzag_boxes_are_passed_on_different_sides():
+    # 오른쪽 박스(경로 오른쪽) 뒤 3 m에 왼쪽 박스: 한쪽으로만 피하면 통로 폭이 모자라고, 박스마다 다른 쪽으로 피해야 한다.
+    resolution = 0.05
+    x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
+                       -6 + (np.arange(240) + 0.5) * resolution)
+    walls = (abs(np.hypot(x, y) - 4.) > 0.65) * 100
+    angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
+    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, 1.5))
+    grid = GridMap(walls, resolution, -6., -6.)
+    base.known_clearance = grid.clearance
+    planner = LocalAvoidance(base, GridMap(walls, resolution, -6., -6., inflate_cells=0), BuildParams(),
+                             lookahead=6.0, obstacle_margin=0.10, wall_margin=0.05, cell_pad=0.02,
+                             obstacle_depth=0.30, rejoin_distance=2.5)
+    try:
+        def box(s, lateral):
+            c = base.point_at(s)
+            t = base.point_at(s + 0.1) - base.point_at(s - 0.1)
+            t /= np.linalg.norm(t)
+            n = np.array([-t[1], t[0]])
+            return np.array([c + u * t + (lateral + v) * n for u in np.linspace(-0.14, 0.14, 6)
+                             for v in np.linspace(-0.10, 0.10, 5)])
+        points = np.vstack((box(2.0, -0.15), box(5.0, +0.15)))
+        distance, indices = planner.tree.query(points)
+        ahead = base.s[indices] % base.L
+        result = planner.plan(0., points, indices, ahead, distance < 0.25)
+        assert result is not None, planner.last_failure
+        path = result[0]
+        lateral = np.sum((path - base.P) * planner.normals, axis=1)
+        assert lateral[np.argmin(abs(base.s - 2.0))] > 0.1        # 첫 박스는 왼쪽으로
+        assert lateral[np.argmin(abs(base.s - 5.0))] < -0.1       # 둘째 박스는 오른쪽으로
+        planner.cluster_gap = 100.0                               # 한 묶음으로 보면(예전 방식) 불가
+        assert planner.plan(0., points, indices, ahead, distance < 0.25) is None
+    finally:
+        planner.close()

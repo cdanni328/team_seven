@@ -56,6 +56,9 @@ class Params:
         # 그 뒤에도 통과 불가가 unpassable_time 동안 이어질 때만 멈춘다. 실차에서 통과 가능 판정이 0.05~0.3 s 간격으로
         # 뒤집혀(Disparity 조향이 좌우 끝을 오감) 전진·정지가 초당 여러 번 바뀌며 거의 움직이지 못했다.
         self.disparity_commit = 1.0     # [s]
+        # 정면 속도 상한이 이보다 낮으면 Disparity에서는 막힌 것으로 본다 [m/s]. 실차는 0.25 m/s 안팎 명령으로는
+        # 움직이지 않아(ESC 데드밴드), 정면 정지 바로 앞에서 0.05~0.24 m/s 명령이 이어지며 후진으로도 못 넘어갔다 (1204_1758)
+        self.min_drive_speed = 0.0
         self.unpassable_time = 0.3      # [s]
         self.passable_confirm = 0.15    # 통과 가능이 이만큼 이어져야 전진 [s]
         self.passable_timeout = 0.25    # /duct/passable이 이보다 오래되면 통과 불가로 본다 [s]
@@ -227,7 +230,8 @@ class ModeLogic:
             if repeat_cmd is None:
                 self.source = 'stop'
         else:
-            cmd, limit = self.disparity_step(now, scan, duct_cmd, speed_limit, passable, front_blocked)
+            crawl_only = speed_limit is not None and speed_limit < p.min_drive_speed
+            cmd, limit = self.disparity_step(now, scan, duct_cmd, speed_limit, passable, front_blocked or crawl_only)
         v_t, s_t = cmd
         s_t = max(-p.max_steer, min(p.max_steer, s_t))
         ds = p.steer_rate * dt
@@ -262,7 +266,7 @@ class ModeLogic:
                     self.forward_since, self.blocked_since = now, None
             else:
                 committed = now - self.forward_since < p.disparity_commit
-                keep_going = duct_cmd is not None and (
+                keep_going = duct_cmd is not None and not front_blocked and (
                     ok or committed or now - self.blocked_since < p.unpassable_time)
             if not keep_going:
                 self.forward_since = None

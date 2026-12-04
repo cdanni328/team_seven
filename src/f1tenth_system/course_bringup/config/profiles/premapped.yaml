@@ -9,6 +9,9 @@ duct_follower:
     # 정면 안전 정지 판단 폭·통과 가능 판정 차체 폭의 절반 = 차 반폭 + 0.02 [m]. 0.20이면 SQP가 벽에서 0.05 m 떨어지게
     # 계획한 경로에서도 범퍼 옆 벽이 판단 폭에 걸려 멈췄다 (부딪히기 직전에만 멈춘다는 원칙과 맞춘다).
     car_half_w: 0.17
+    # 고른 조향으로 차체가 못 지나가면 이 간격으로 가까운 조향부터 찾아 지나갈 수 있는 조향으로 바꾼다 [rad].
+    # 실차(1204_1803)에서 박스 옆을 직진하려다 통과 불가로 멈췄는데, 조금 더 꺾으면 지나갈 수 있었다
+    steer_search_step: 0.05
     # 정면 안전 정지: 원본 LiDAR 정면 통로(±car_half_w)에서 LiDAR 기준 이 거리 [m]. LiDAR가 범퍼보다 0.103 m 뒤라
     # 0.20이면 범퍼 앞 약 0.10 m에서 선다 (기본 0.4 = 범퍼 앞 0.30 m). 부딪히기 직전에만 멈추도록 한다.
     stop_margin: 0.20
@@ -29,6 +32,8 @@ mode_manager:
     disparity_commit: 1.0     # [s]
     unpassable_time: 0.3      # [s]
     passable_confirm: 0.3     # [s]
+    # 정면 속도 상한이 이보다 낮으면 Disparity에서 막힌 것으로 보고 정지→후진 (실차는 약 0.25 m/s 이하 명령에 안 움직임)
+    min_drive_speed: 0.3      # [m/s]
 track_slam:
   ros__parameters:
     separate_sensor_layers: true
@@ -42,7 +47,10 @@ lap_planner:
     # Disparity(통과 가능하면 전진, 아니면 후진하며 확인. 그동안 SQP 경로가 생기면 MAP).
     # 장애물 끝 + rejoin_margin을 지나 경로 가까이 오면 MAP
     approach_stop_distance: 1.2   # [m] 여기까지 approach_min_speed로 줄이고, 그 뒤엔 그 속도로 기어가며 SQP 재시도
-    approach_near_distance: 0.8   # [m] 막힌 곳이 이보다 가까울 때 멈추면(정면 안전 정지) handoff_time 뒤 Disparity·후진
+    approach_near_distance: 1.2   # [m] 막힌 곳이 이보다 가까울 때 멈추면 handoff_time 뒤 Disparity·후진
+    # 회피 경로 없이 막힌 곳이 이보다 가까워지면 멈춘다 (차 기준점=뒷축 기준, 범퍼 앞 약 0.6 m). SQP는 꺾을 거리가
+    # 약 1.2 m 필요해, 더 다가가면 실패만 하다 충돌 직전까지 붙고 오래 후진했다 (1204_1756)
+    approach_hold_distance: 1.0   # [m]
     approach_decel: 1.0           # [m/s^2]
     approach_min_speed: 0.35      # [m/s]
     handoff_time: 0.5             # [s]
@@ -76,5 +84,9 @@ lap_planner:
     # 경로 점만 보면 급한 코너에서 앞부분이 바깥으로 휘어 나가 안쪽 벽에 닿는 경로를 만들었다
     detour_body_front: 0.40       # [m]
     detour_body_rear: 0.08        # [m]
+    # 진행 방향으로 이보다 떨어진 박스는 피할 방향을 따로 정한다 (지그재그 배치, 1204_1756) [m]
+    detour_cluster_gap: 0.5       # [m]
+    # 최적화 한 번의 시간 한도. PC에서 30~35 ms라 기본 0.15 s는 Jetson에서 시간 초과로 실패할 수 있다
+    detour_opt_timeout: 0.5       # [s]
     # 회피 계획 지도는 벽을 부풀리지 않는다 (경로 생성용 지도는 1칸 = 5 cm 팽창이라 위 여유에 5~7 cm가 더 붙었다)
     detour_map_inflate: 0

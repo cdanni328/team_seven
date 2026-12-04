@@ -1,5 +1,6 @@
 """SLSQP detours on a saved course, with the original line outside the detour."""
 import copy
+import itertools
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -57,7 +58,7 @@ class LocalAvoidance:
     def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2),
                  accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
                  obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0,
-                 rejoin_distance=1.8, body=None):
+                 rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
@@ -78,7 +79,9 @@ class LocalAvoidance:
         rejoin_distance: 물체(보이지 않는 깊이 포함) 끝에서 원래 경로로 다시 붙기까지의 회피 구간 길이 [m]. 코너 입구
         박스에서 1.8 m면 다시 붙는 이음매의 곡률이 조향 한계를 넘었다.
         body: (뒷축에서 차 뒤끝, 앞끝) [m]. 주면 바뀐 구간에서 차체 모서리와 벽·물체 사이가 각각
-        wall_margin / obstacle_margin 이상인지도 본다 (경로 점만 보면 코너에서 앞부분이 벽에 닿는 경로를 만들었다)."""
+        wall_margin / obstacle_margin 이상인지도 본다 (경로 점만 보면 코너에서 앞부분이 벽에 닿는 경로를 만들었다).
+        cluster_gap: 진행 방향으로 이보다 떨어진 물체는 다른 묶음으로 보고 피할 방향을 따로 정한다 [m].
+        opt_timeout: 최적화 한 번의 시간 한도 [s]. PC에서 30~35 ms라 0.15 s면 느린 Jetson에서 시간 초과로 실패할 수 있다."""
         self.base = base
         self.grid = grid
         self.params = params
@@ -98,6 +101,8 @@ class LocalAvoidance:
         self.obstacle_depth = obstacle_depth
         self.rejoin_distance = rejoin_distance
         self.body = body
+        self.cluster_gap = cluster_gap
+        self.opt_timeout = opt_timeout
         self.block_limit = params.car_half_width + (base.p.obstacle_margin if block_margin is None else block_margin)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
@@ -218,7 +223,8 @@ class LocalAvoidance:
     def plan(self, station, points, indices, ahead, hit):
         """회피 경로 → (경로, 속도, 진입 위치, 회피 구간 길이) 또는 None.
         회피를 시작할 위치(가장 가까운 물체 앞 lead)를 self.leads 순서로 바꿔 가며, 처음 성공한 lead에서
-        왼쪽·오른쪽 중 곡률 비용이 작은 경로를 고른다. 앞에 코너가 있으면 짧은 lead, 통로가 좁으면 긴 lead가
+        곡률 비용이 가장 작은 경로를 고른다. 물체는 진행 방향 간격(cluster_gap)으로 묶고, 묶음마다 왼쪽·오른쪽을
+        따로 정한 조합을 모두 시도한다 (지그재그로 놓인 박스: 실차 1204_1756에서 모두 같은 쪽으로만 피하려다 실패). 앞에 코너가 있으면 짧은 lead, 통로가 좁으면 긴 lead가
         필요해 한 값으로는 track_1202의 두 박스를 모두 통과하지 못했다 (B': 1.2~1.8 m, 위 왼쪽: ≥1.8 m)."""
         base = self.base
         if self.obstacle_depth > 0:
@@ -233,8 +239,16 @@ class LocalAvoidance:
         obs_idx = indices[nearby]
         obs_d = np.sum((points[nearby] - base.P[obs_idx]) * self.normals[obs_idx], axis=1)
         covered = np.abs(distance[:, None] - ahead[nearby]) <= longitudinal_pad
-        need_lo = np.max(np.where(covered, obs_d + planning_clearance, -np.inf), axis=1)
-        need_hi = np.min(np.where(covered, obs_d - planning_clearance, np.inf), axis=1)
+        # 진행 방향으로 cluster_gap보다 떨어진 물체는 다른 묶음 (묶음은 최대 3개, 그 뒤는 마지막 묶음에 합친다)
+        near_ahead = ahead[nearby]
+        order = np.argsort(near_ahead)
+        labels = np.zeros(len(near_ahead), int)
+        labels[order] = np.minimum(np.cumsum(np.r_[0, np.diff(near_ahead[order]) > self.cluster_gap]), 2)
+        groups = []
+        for c in range(labels.max() + 1 if len(labels) else 0):
+            cov = covered & (labels == c)[None, :]
+            groups.append((np.max(np.where(cov, obs_d + planning_clearance, -np.inf), axis=1),
+                           np.min(np.where(cov, obs_d - planning_clearance, np.inf), axis=1)))
         obstacles = cKDTree(points)
         # Include two unchanged neighbours on either side for the second
         # differences at the joins, without building a whole-lap Hessian.
@@ -256,17 +270,18 @@ class LocalAvoidance:
             corridor_min = np.where(movable, self.corridor['lo'], 0.)
             corridor_max = np.where(movable, self.corridor['hi'], 0.)
             candidates = []
-            for side in (1, -1):
+            for sides in itertools.product((1, -1), repeat=len(groups)):
                 lo, hi = corridor_min.copy(), corridor_max.copy()
-                if side == 1:
-                    lo = np.maximum(lo, need_lo)
-                else:
-                    hi = np.minimum(hi, need_hi)
+                for side, (need_lo, need_hi) in zip(sides, groups):
+                    if side == 1:
+                        lo = np.maximum(lo, need_lo)
+                    else:
+                        hi = np.minimum(hi, need_hi)
                 if np.any(lo > hi):
                     fail('통로 폭 부족')
                     continue
                 local, info = optimize_offsets(base.P[window], self.normals[window], lo[window], hi[window],
-                                               w_dev=0.0001, maxiter=140, timeout=0.15)
+                                               w_dev=0.0001, maxiter=140, timeout=self.opt_timeout)
                 offsets = np.zeros(len(base.P))
                 offsets[window] = local
                 if not info['success']:

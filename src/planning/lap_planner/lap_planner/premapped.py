@@ -25,6 +25,8 @@ class SupervisorParams:
     def __init__(self, **kw):
         self.stop_distance = 1.2        # 막힌 곳보다 이만큼 앞(차 기준점)까지 approach_min_speed로 줄인다 [m]
         self.near_distance = 0.8        # 막힌 곳이 이보다 가까울 때 멈추면 정면 안전 정지로 보고 handoff_time 뒤 넘긴다 [m]
+        self.hold_distance = 0.0        # >0이면 회피 경로 없이 막힌 곳이 이보다 가까워지면 멈춘다 [m]. 더 다가가면 SQP가
+                                        # 꺾을 거리가 없어(약 1.2 m 필요) 실패만 하다 충돌 직전까지 붙고 오래 후진했다 (1204_1756)
         self.approach_decel = 1.0       # 다가갈 때 감속 [m/s^2]
         self.approach_min_speed = 0.35  # 멈출 곳 전까지 최소 속도 [m/s]
         self.handoff_speed = 0.05       # 이보다 느리면 멈춘 것으로 본다 [m/s]
@@ -54,6 +56,8 @@ class PremappedSupervisor:
         approach_min_speed로 기어가며 SQP를 시도한다 (멈추는 것은 mode_manager의 정면 안전 정지)."""
         if block_distance is None:
             return self.p.approach_min_speed
+        if block_distance <= self.p.hold_distance:
+            return 0.0
         room = block_distance - self.p.stop_distance
         if room <= 0.0:
             return self.p.approach_min_speed

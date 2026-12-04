@@ -35,6 +35,7 @@ struct Params
   double l1_min = 0.5;
   double l1_max = 2.0;
   // 통과 가능 판정 (/duct/passable)
+  double steer_search_step = 0.0;  // >0이면 고른 조향으로 통과 불가일 때 이 간격으로 주변 조향을 찾아 통과 가능한 것을 쓴다 [rad]
   double pass_check_dist = 1.0;  // 조향 원호를 따라 이 거리까지 차체가 지나갈 자리가 비어 있어야 통과 가능 [m]
   double lidar_x = 0.297;        // 후륜축 중심에서 LiDAR까지 앞쪽 거리 [m] (sensors_launch LASER_TF)
   double body_rear = -0.08;      // 후륜축 기준 차 뒤끝 [m]
@@ -87,6 +88,12 @@ double obstacle_speed_limit(
 // 좌우 half_width)이 지나가는 자리에 반사점이 없으면 true. 회전할 때 차체 뒤쪽은 앞보다 안쪽을 지나므로
 // LiDAR 원점의 원호 하나만 보면 옆의 박스에 닿는다 (track_1202 첫 코너 앞 박스 시뮬레이션).
 bool arc_clear(
+  const std::vector<float> & ranges, double angle_min, double angle_inc, double steering,
+  const Params & p, double half_width);
+
+// steering으로 arc_clear가 아니면 p.steer_search_step 간격으로 가까운 조향부터(같은 거리면 steering 쪽 방향 먼저)
+// 조향 한계까지 찾아 처음 통과 가능한 조향을 돌려준다. 없거나 step이 0이면 NaN.
+double clear_steering(
   const std::vector<float> & ranges, double angle_min, double angle_inc, double steering,
   const Params & p, double half_width);
 

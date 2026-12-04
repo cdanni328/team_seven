@@ -149,6 +149,25 @@ TEST(DuctLogic, ArcClearChecksTheSweptBody)
   EXPECT_FALSE(duct_follower::arc_clear(side, kAmin, kInc, 0.3, p, 0.2));
 }
 
+TEST(DuctLogic, ClearSteeringFindsNearestPassableSteering)
+{
+  duct_follower::Params p;
+  p.lidar_x = 0.0;
+  const auto r = scan(1.0, -1.0, {{1.3, 1.5, -0.15, 0.15}});   // 정면 박스: 직진은 불가, 크게 꺾으면 가능
+  p.steer_search_step = 0.0;
+  EXPECT_TRUE(std::isnan(duct_follower::clear_steering(r, kAmin, kInc, 0.0, p, 0.2)));   // 탐색 끔
+  p.steer_search_step = 0.05;
+  const double s = duct_follower::clear_steering(r, kAmin, kInc, 0.05, p, 0.2);
+  ASSERT_TRUE(std::isfinite(s));
+  EXPECT_GT(std::abs(s), 0.05);
+  EXPECT_TRUE(duct_follower::arc_clear(r, kAmin, kInc, s, p, 0.2));
+  EXPECT_GT(s, 0.0);                                  // 같은 거리면 원래 조향 쪽(왼쪽) 먼저
+  // 이미 통과 가능한 조향은 그대로
+  EXPECT_DOUBLE_EQ(duct_follower::clear_steering(scan(1.0, -1.0, {}), kAmin, kInc, 0.1, p, 0.2), 0.1);
+  // 좁은 복도는 어떤 조향으로도 불가
+  EXPECT_TRUE(std::isnan(duct_follower::clear_steering(scan(0.15, -0.15, {}), kAmin, kInc, 0.0, p, 0.2)));
+}
+
 TEST(DuctLogic, PlanReportsWhetherAGapWasFound)
 {
   EXPECT_TRUE(duct_follower::plan(scan(1.0, -1.0, {}), kAmin, kInc, params()).found);

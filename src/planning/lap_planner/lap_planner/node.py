@@ -107,7 +107,7 @@ class LapPlanner(Node):
                 setattr(self.tp, key, value)
             self.supervisor = PremappedSupervisor(SupervisorParams(
                 stop_distance=f('approach_stop_distance', 1.2), approach_decel=f('approach_decel', 1.0),
-                near_distance=f('approach_near_distance', 0.8),
+                near_distance=f('approach_near_distance', 0.8), hold_distance=f('approach_hold_distance', 0.0),
                 approach_min_speed=f('approach_min_speed', 0.35), handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
@@ -123,7 +123,8 @@ class LapPlanner(Node):
                                    block_margin=None if block_margin < 0 else block_margin,
                                    obstacle_depth=f('detour_obstacle_depth', 0.0),
                                    rejoin_distance=f('detour_rejoin_distance', 1.8),
-                                   body=None if body_front < 0 else (f('detour_body_rear', 0.08), body_front))
+                                   body=None if body_front < 0 else (f('detour_body_rear', 0.08), body_front),
+                                   cluster_gap=f('detour_cluster_gap', 0.5), opt_timeout=f('detour_opt_timeout', 0.15))
             # 회피 계획에 쓰는 지도의 벽 팽창 칸 수. 기본 1칸(경로 생성과 같음)은 여유에 5~7 cm를 더 붙인다
             self.detour_map_inflate = int(dp('detour_map_inflate', 1).value)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
