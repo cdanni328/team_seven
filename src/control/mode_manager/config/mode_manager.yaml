@@ -39,6 +39,10 @@ mode_manager:
     reverse_speed: 0.3        # [m/s]
     max_reverse: 1.0          # [m]
     max_reverse_cycles: 3     # 한 번의 Disparity에서 후진 시작 횟수 상한 (전진→막힘→후진 반복 방지)
+    # Disparity로 출발하면 disparity_commit 동안은 통과 불가 판정이 나와도 계속 간다 (정면 안전 정지는 그대로).
+    # 그 뒤 통과 불가가 unpassable_time 동안 이어질 때만 멈추고, 멈춘 뒤엔 통과 가능이 passable_confirm 동안 이어져야 다시 출발
+    disparity_commit: 1.0     # [s]
+    unpassable_time: 0.3      # [s]
     passable_confirm: 0.15    # [s]
     passable_timeout: 0.25    # [s]
     rear_offset: 0.40         # [m] 실측 (LiDAR → 차 뒤끝)

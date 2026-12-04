@@ -5,8 +5,10 @@ duct_follower:
     # 3.0이면 MAP 재진입 대기(1 s) 동안 2.5~2.8 m/s까지 가속해 첫 코너에서 충돌했다 (track_1202 시뮬레이션).
     max_speed: 1.5
     # 박스 모서리 옆을 막는 폭 = 차 반폭(0.15) + 0.10 [m] (SQP 박스 쪽 여유와 같게).
-    # car_half_w(0.20)는 정면 정지 판단 폭이기도 해서 그대로 둔다.
     bubble: 0.25
+    # 정면 안전 정지 판단 폭·통과 가능 판정 차체 폭의 절반 = 차 반폭 + 0.02 [m]. 0.20이면 SQP가 벽에서 0.05 m 떨어지게
+    # 계획한 경로에서도 범퍼 옆 벽이 판단 폭에 걸려 멈췄다 (부딪히기 직전에만 멈춘다는 원칙과 맞춘다).
+    car_half_w: 0.17
     # 정면 안전 정지: 원본 LiDAR 정면 통로(±car_half_w)에서 LiDAR 기준 이 거리 [m]. LiDAR가 범퍼보다 0.103 m 뒤라
     # 0.20이면 범퍼 앞 약 0.10 m에서 선다 (기본 0.4 = 범퍼 앞 0.30 m). 부딪히기 직전에만 멈추도록 한다.
     stop_margin: 0.20
@@ -22,6 +24,11 @@ mode_manager:
     # 멈추면(정면 안전 정지) 곧게 후진하며 Disparity 통과 가능·SQP 경로를 기다린다. 후진 합계 상한과 후진 시작 횟수 상한
     max_reverse: 2.5          # [m]
     max_reverse_cycles: 3
+    # Disparity 출발 후 최소 유지 시간, 통과 불가가 이만큼 이어져야 정지, 통과 가능이 이만큼 이어져야 출발.
+    # 실차(1204_1725/1731)에서 통과 가능 판정이 0.05~0.3 s마다 뒤집혀 전진·정지가 초당 여러 번 바뀌었다
+    disparity_commit: 1.0     # [s]
+    unpassable_time: 0.3      # [s]
+    passable_confirm: 0.3     # [s]
 track_slam:
   ros__parameters:
     separate_sensor_layers: true

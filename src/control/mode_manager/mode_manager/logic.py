@@ -52,6 +52,11 @@ class Params:
         self.reverse_speed = 0.3        # [m/s]
         self.max_reverse = 1.0          # Disparity 한 번에 후진할 수 있는 거리 합 [m]
         self.max_reverse_cycles = 3     # 한 번의 Disparity에서 후진을 시작할 수 있는 횟수 (전진→막힘→후진 반복 방지)
+        # Disparity로 출발하면 disparity_commit 동안은 통과 불가 판정이 나와도 계속 간다 (정면 안전 정지는 그대로).
+        # 그 뒤에도 통과 불가가 unpassable_time 동안 이어질 때만 멈춘다. 실차에서 통과 가능 판정이 0.05~0.3 s 간격으로
+        # 뒤집혀(Disparity 조향이 좌우 끝을 오감) 전진·정지가 초당 여러 번 바뀌며 거의 움직이지 못했다.
+        self.disparity_commit = 1.0     # [s]
+        self.unpassable_time = 0.3      # [s]
         self.passable_confirm = 0.15    # 통과 가능이 이만큼 이어져야 전진 [s]
         self.passable_timeout = 0.25    # /duct/passable이 이보다 오래되면 통과 불가로 본다 [s]
         self.rear_offset = 0.40         # LiDAR에서 차 뒤끝까지 [m] (이 안쪽 반사점은 차체로 보고 무시)
@@ -124,6 +129,8 @@ class ModeLogic:
         self.disp_state = 'wait'        # Disparity 단계: wait(정지, 통과 확인) / forward / reverse / hold
         self.disp_since = None          # 통과 불가로 멈춘 시각
         self.pass_since = None          # 통과 가능이 시작된 시각
+        self.forward_since = None       # Disparity 전진을 시작한 시각
+        self.blocked_since = None       # 전진 중 통과 불가가 시작된 시각
         self.reversed = 0.0             # 이번 Disparity에서 후진한 거리 합 [m]
         self.reverse_count = 0          # 이번 Disparity에서 후진을 시작한 횟수
 
@@ -245,9 +252,22 @@ class ModeLogic:
         stopped = abs(self.speed) < 0.05
         state = self.disp_state
         if state == 'forward':
-            if not ok:
-                # 전진 중 통과 불가가 되면 바로 멈춘다 (정면 안전 정지는 정면 통로만 봐서 옆 박스는 못 막는다).
-                # 멈춘 채 reverse_wait 동안 이어지면 후진하며 다시 확인한다.
+            if ok or duct_cmd is None:
+                self.blocked_since = None
+            else:
+                self.blocked_since = now if self.blocked_since is None else self.blocked_since
+            if self.forward_since is None:          # 통과 불가로 멈춘 뒤: 통과 가능이 이어져야 다시 출발 (새 유지 시간)
+                keep_going = confirmed
+                if confirmed:
+                    self.forward_since, self.blocked_since = now, None
+            else:
+                committed = now - self.forward_since < p.disparity_commit
+                keep_going = duct_cmd is not None and (
+                    ok or committed or now - self.blocked_since < p.unpassable_time)
+            if not keep_going:
+                self.forward_since = None
+                # 출발 후 disparity_commit이 지났고 통과 불가가 unpassable_time 동안 이어지면 멈춘다 (정면 안전 정지는
+                # 정면 통로만 봐서 옆 박스는 못 막는다). 멈춘 채 reverse_wait 동안 이어지면 후진하며 다시 확인한다.
                 if stopped:
                     self.disp_since = now if self.disp_since is None else self.disp_since
                     if now - self.disp_since >= p.reverse_wait:
@@ -275,6 +295,8 @@ class ModeLogic:
                     state = self._start_reverse(scan, '넘겨받았는데 통과 불가')
         if state != self.disp_state and state != 'forward':
             self.disp_since = None
+        if state == 'forward' and self.disp_state != 'forward':
+            self.forward_since, self.blocked_since, self.disp_since = now, None, None
         self.disp_state = state
         if state == 'forward':
             self.source = 'duct'

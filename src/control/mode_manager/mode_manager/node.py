@@ -37,7 +37,8 @@ class ModeManager(Node):
         for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz',
                   'duct_speed_limit', 'request_timeout', 'reverse_wait', 'reverse_speed', 'max_reverse',
-                  'passable_confirm', 'passable_timeout', 'rear_offset', 'rear_margin', 'rear_half_width']:
+                  'passable_confirm', 'passable_timeout', 'rear_offset', 'rear_margin', 'rear_half_width',
+                  'disparity_commit', 'unpassable_time']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['max_reverse_cycles'] = int(self.declare_parameter('max_reverse_cycles', int(d.max_reverse_cycles)).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()

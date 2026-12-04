@@ -230,9 +230,13 @@ def test_disparity_moves_only_when_passable_and_reverses_when_blocked():
     assert lg.source == 'duct' and lg.disp_state == 'forward'
     t, (v, *_) = _req(lg, t, 1.0, 'disparity', True)
     assert v == pytest.approx(DUCT_CMD[0])
-    t, (v, *_) = _req(lg, t, 0.3, 'disparity', False)       # 전진 중 통과 불가 → 바로 정지
+    t, (v, *_) = _req(lg, t, 0.2, 'disparity', False)       # 유지 시간이 지난 뒤 통과 불가: 0.3 s 전엔 계속 감
+    assert lg.source == 'duct' and v > 0.
+    t, (v, *_) = _req(lg, t, 0.2, 'disparity', False)       # 0.3 s 넘게 이어지면 정지
     assert v == 0. and lg.source == 'stop'
-    t, _ = _req(lg, t, 0.3, 'disparity', True)
+    t, _ = _req(lg, t, 0.1, 'disparity', True)              # 잠깐 통과 가능해진 것만으로는 다시 출발하지 않음
+    assert lg.source == 'stop'
+    t, _ = _req(lg, t, 0.2, 'disparity', True)
     assert lg.disp_state == 'forward' and lg.source == 'duct'
     reversed_before = lg.reversed
     t, _ = _req(lg, t, 0.2, 'map', True)                    # MAP으로 돌아가면 Disparity 단계 초기화
@@ -263,9 +267,24 @@ def test_disparity_forward_blocked_reverse_loop_is_capped():
     for cycle in range(2):
         t, _ = _req(lg, t, 0.3, 'disparity', True)          # 통과 가능 → 전진
         assert lg.disp_state == 'forward'
-        t, _ = _req(lg, t, 1.0, 'disparity', False)         # 막혀서 멈춘 뒤 reverse_wait
+        t, _ = _req(lg, t, 1.0, 'disparity', True)          # 유지 시간(1 s)
+        t, _ = _req(lg, t, 1.5, 'disparity', False)         # 막혀서 멈춘 뒤 reverse_wait
         if cycle == 0:
             assert lg.source == 'recover' and lg.reverse_count == 2
     assert lg.disp_state == 'hold' and lg.source == 'stop' and lg.reverse_count == 2
     t, _ = _req(lg, t, 0.2, 'map', True)                    # MAP으로 돌아가면 횟수도 초기화
     assert lg.reverse_count == 0
+
+
+def test_disparity_keeps_going_through_flickering_passable():
+    # 실차처럼 통과 가능 판정이 0.1 s마다 뒤집혀도 출발 후 1 s는 계속 가고, 그 뒤에도 0.3 s 이어진 불가에서만 멈춘다.
+    lg = ModeLogic(Params(use_request=True))
+    t, _ = _req(lg, 0., 0.3, 'disparity', True)
+    assert lg.disp_state == 'forward'
+    sources = []
+    for k in range(20):                                     # 2 s 동안 0.1 s마다 뒤집힘
+        t, _ = _req(lg, t, 0.1, 'disparity', k % 2 == 0)
+        sources.append(lg.source)
+    assert all(src == 'duct' for src in sources)
+    t, (v, *_) = _req(lg, t, 0.5, 'disparity', True, limit=0.0)   # 정면 안전 정지는 유지 시간과 관계없이 적용
+    assert v == 0.
