@@ -24,7 +24,7 @@ CONTROLLER_LABELS = {
     'stop': ('STOP', (1.0, 0.35, 0.30)),
     'recover': ('REVERSE', (1.0, 0.45, 0.90)),
     'map': ('MAP', (0.35, 0.65, 1.0)),
-    'approach': ('MAP slow (SQP retry)', (0.55, 0.55, 1.0)),
+    'approach': ('MAP (SQP retry)', (0.55, 0.55, 1.0)),
     'joy_hold': ('JOYSTICK HOLD', (1.0, 0.60, 0.25)),
 }
 

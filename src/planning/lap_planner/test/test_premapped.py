@@ -1,9 +1,10 @@
-"""premapped 상태 기계: MAP → 감속(APPROACH) → 정지 후 Disparity → 장애물 통과 후 MAP."""
+"""premapped 상태 기계: MAP → 접근(APPROACH) → 정지 후 Disparity → 장애물 통과 후 MAP."""
 import math
 
 import pytest
 
-from lap_planner.premapped import APPROACH, DISPARITY, MAP, STOP, PremappedSupervisor
+from lap_planner.premapped import (APPROACH, DISPARITY, MAP, STOP, OdomFallback, PremappedSupervisor,
+                                  SupervisorParams)
 
 L = 25.0
 
@@ -19,23 +20,23 @@ def test_stop_until_ready_then_map():
     assert state == MAP and math.isinf(cap) and why
 
 
-def test_blocked_slows_then_creeps_until_safety_stop_then_hands_to_disparity():
+def test_blocked_approach_keeps_path_speed_until_safety_stop_then_hands_to_disparity():
     sup = PremappedSupervisor()
     step(sup, 0.)
     state, cap, _ = step(sup, 0.1, 'blocked', block=3.0, end=8.0, speed=1.5, station=5.0)
-    assert state == APPROACH and cap == pytest.approx(math.sqrt(2 * 1.0 * (3.0 - 1.2)))
+    assert state == APPROACH and math.isinf(cap)
     _, cap, _ = step(sup, 0.2, 'blocked', block=1.25, end=8.0, speed=0.4, station=6.7)
-    assert cap == sup.p.approach_min_speed
+    assert math.isinf(cap)
     _, cap, _ = step(sup, 0.3, 'blocked', block=0.6, end=8.0, speed=0.35, station=7.3)
-    assert cap == sup.p.approach_min_speed                   # stop_distance 안에서도 멈추지 않고 기어간다
+    assert math.isinf(cap)
     # 정면 안전 정지로 막힌 곳 바로 앞(near_distance 안)에서 멈춤
     state, cap, _ = step(sup, 0.4, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
-    assert state == APPROACH and cap == sup.p.approach_min_speed
+    assert state == APPROACH and math.isinf(cap)
     state, _, _ = step(sup, 0.7, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
     assert state == APPROACH                                 # 0.5 s 전에는 아직 SQP 재시도
     state, cap, why = step(sup, 0.95, 'blocked', block=0.5, end=8.0, speed=0.0, station=7.4)
     assert state == DISPARITY and cap == 0.0 and 'Disparity' in why
-    # SQP 경로가 생기면 감속을 풀고 MAP
+    # SQP 회피 경로가 생기면 MAP
     sup2 = PremappedSupervisor()
     step(sup2, 0.)
     step(sup2, 0.1, 'blocked', block=3.0, end=8.0)
@@ -93,13 +94,64 @@ def test_approach_stop_far_from_obstacle_waits_longer():
 
 
 def test_hold_distance_stops_before_getting_too_close_for_sqp():
-    from lap_planner.premapped import SupervisorParams
     sup = PremappedSupervisor(SupervisorParams(hold_distance=1.0, near_distance=1.2))
     step(sup, 0.)
     _, cap, _ = step(sup, 0.1, 'blocked', block=1.1, end=8.0, speed=0.35, station=6.9)
-    assert cap == sup.p.approach_min_speed                       # hold 전까지는 기어감
-    _, cap, _ = step(sup, 0.2, 'blocked', block=0.98, end=8.0, speed=0.3, station=7.0)
+    assert math.isinf(cap)
+    _, cap, _ = step(sup, 0.2, 'blocked', block=1.0, end=8.0, speed=0.3, station=7.0)
     assert cap == 0.0                                            # hold 안에서는 멈춤
     step(sup, 0.3, 'blocked', block=0.98, end=8.0, speed=0.0, station=7.0)
     state, _, _ = step(sup, 0.85, 'blocked', block=0.98, end=8.0, speed=0.0, station=7.0)
     assert state == DISPARITY                                    # near_distance 안이라 handoff_time 뒤 넘김
+
+
+@pytest.fixture
+def odom_fallback():
+    return OdomFallback(max_time=1.0, max_distance=0.8,
+                        recovery_shift=0.20, recovery_heading=math.radians(10))
+
+
+def test_brief_match_loss_keeps_last_correction_until_recovery(odom_fallback):
+    correction = (2., 1., 0.)
+    assert odom_fallback.step(0., (0., 0., 0.), None, None, True, True)[0] is None
+    assert odom_fallback.step(0.1, (0., 0., 0.), correction, 0.1, True, False) == (correction, False, '')
+    assert odom_fallback.step(0.2, (0.1, 0., 0.), None, None, True, False) == (correction, True, '')
+    updated = (2.05, 1., 0.)
+    assert odom_fallback.step(0.4, (0.2, 0., 0.), updated, 0.4, True, False) == (updated, False, '')
+    odom_fallback.reset()
+    assert odom_fallback.step(0.5, (0.3, 0., 0.), None, None, True, False)[0] is None
+
+
+@pytest.mark.parametrize('end_time, end_pose', [(1.0, (0.2, 0., 0.)), (0.5, (0.01, 0., 0.))])
+def test_fallback_stops_at_time_or_cumulative_distance_limit(odom_fallback, end_time, end_pose):
+    odom_fallback.step(0., (0., 0., 0.), (0., 0., 0.), 0., True, False)
+    assert odom_fallback.step(0.2, (0.45, 0., 0.), None, None, True, False)[1] is True
+    state = odom_fallback.step(end_time, end_pose, None, None, True, False)
+    assert state[0] is None and '한도' in state[2]
+    assert odom_fallback.step(1.1, end_pose, None, None, True, True)[0] is None
+
+
+@pytest.mark.parametrize('odom, can_continue', [(None, True), ((0.3, 0., 0.), False)])
+def test_fallback_needs_odom_and_permission_for_the_whole_outage(odom_fallback, odom, can_continue):
+    odom_fallback.step(0., (0., 0., 0.), (0., 0., 0.), 0., True, False)
+    assert odom_fallback.step(0.1, (0.15, 0., 0.), None, None, True, False)[1] is True
+    assert odom_fallback.step(0.2, odom, None, None, can_continue, False)[0] is None
+    assert odom_fallback.step(0.3, (0.4, 0., 0.), None, None, True, False)[0] is None
+
+
+@pytest.mark.parametrize('updated', [(0.3, 0., 0.), (0., 0., math.radians(12))])
+def test_large_recovery_requires_a_complete_stop(odom_fallback, updated):
+    odom_fallback.step(0., (0., 0., 0.), (0., 0., 0.), 0., True, False)
+    odom_fallback.step(0.1, (0.1, 0., 0.), None, None, True, False)
+    assert odom_fallback.step(0.2, (0.2, 0., 0.), updated, 0.2, True, False)[0] is None
+    assert odom_fallback.step(0.3, (0.3, 0., 0.), updated, 0.3, False, False)[0] is None
+    assert odom_fallback.step(0.4, (0.3, 0., 0.), updated, 0.4, False, True) == (updated, False, '')
+
+
+def test_fallback_does_not_handoff_to_disparity_when_blocked():
+    sup = PremappedSupervisor(SupervisorParams(hold_distance=1.0))
+    step(sup, 0.)
+    for now in (0.1, 0.7, 1.2):
+        state, cap, _ = sup.step(now, True, 'blocked', 0.5, 2.0, 0.0, 0.5, 0.0, 0.0, L,
+                                 allow_disparity=False)
+        assert (state, cap) == (APPROACH, 0.0)

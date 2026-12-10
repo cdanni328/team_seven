@@ -32,12 +32,13 @@ from lap_planner.build import BuildError, build_params_from, build_repeat_path
 from lap_planner.corridor import GridMap
 from lap_planner.course_archive import map_file_for, save_course
 from lap_planner.map_preview import map_png_for, save_map_png
-from lap_planner.premapped import DISPARITY, REQUEST, PremappedSupervisor, SupervisorParams
+from lap_planner.premapped import (APPROACH, DISPARITY, MAP, REQUEST, STOP, OdomFallback,
+                                  PremappedSupervisor, SupervisorParams, pose_in_map)
 from lap_planner.fsm import BUILD, REPEAT, WAIT_START, LapFSM
 from lap_planner.recorder import LapRecorder
 from lap_planner.reference import lap_from_graph
 from lap_planner.steering_lookup import SteeringLookup
-from lap_planner.tracker import PathTracker, TrackerParams
+from lap_planner.tracker import PathTracker, TrackerParams, wrap_angle
 
 
 def yaw_of(q):
@@ -85,10 +86,6 @@ class LapPlanner(Node):
         self.map_wait = f('map_wait', 2.5)
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.localization_max_age = f('localization_max_age', 0.5)
-        # false면 premapped에서 track_slam 정합이 무효여도 멈추지 않고 마지막 보정(map→odom) + 오도메트리로 계속 달린다.
-        # TF 없음, 스캔 끊김, localization_ok 메시지 자체가 끊긴 경우(track_slam 정지)는 그대로 정지한다.
-        self.stop_on_localization_loss = bool(dp('stop_on_localization_loss', True).value)
-        self.loc_loss_since = None      # 정합 무효인 채 계속 달린 시작 시각 (로그용)
         self.scan_max_age = f('scan_max_age', 0.5)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
         self.bp = build_params_from(f)
@@ -103,16 +100,25 @@ class LapPlanner(Node):
             obstacle_min_points=int(dp('obstacle_min_points', 3).value),
             obstacle_known_tol=f('obstacle_known_tol', 0.10))
         if self.course_mode == 'saved':
+            self.stop_on_localization_loss = bool(dp('stop_on_localization_loss', True).value)
+            self.odom_frame = str(dp('odom_frame', 'odom').value)
+            self.odom_max_age = f('odom_max_age', 0.2)
+            self.odom_sample = None
+            self.pending_scan = None
+            self.scan_received_stamp = None
+            self.odom_fallback = OdomFallback(
+                f('odom_fallback_time', 1.0), f('odom_fallback_distance', 0.8),
+                f('odom_recovery_max_shift', 0.20), math.radians(f('odom_recovery_max_heading_deg', 10.0)))
+            self.using_odom_fallback = False
             self.tp.speed_step = self.bp.a_acc * max(self.tp.predict_t, 1.0 / self.rate_hz)
             # premapped는 MAP 제어기 하나로 달린다. 추종기 자체의 해제 조건(횡오차·방향·점프·TF·재진입)은 쓰지 않고,
-            # 위치 추정·장애물·회피 경로 상태에 따라 PremappedSupervisor가 MAP / 감속 / Disparity / 정지를 정한다.
+            # 위치 추정·장애물·회피 경로 상태에 따라 PremappedSupervisor가 MAP / 접근 / Disparity / 정지를 정한다.
             for key, value in (('max_lateral', math.inf), ('max_heading_deg', 180.0), ('max_jump', math.inf),
                                ('tf_max_age', math.inf), ('reengage_time', 0.0), ('reengage_lateral', math.inf)):
                 setattr(self.tp, key, value)
             self.supervisor = PremappedSupervisor(SupervisorParams(
-                stop_distance=f('approach_stop_distance', 1.2), approach_decel=f('approach_decel', 1.0),
                 near_distance=f('approach_near_distance', 0.8), hold_distance=f('approach_hold_distance', 0.0),
-                approach_min_speed=f('approach_min_speed', 0.35), handoff_time=f('handoff_time', 0.5),
+                handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
             wall_margin = f('detour_wall_margin', -1.0)     # 음수 = 경로 생성 여유(car_half_width + safety_margin)
@@ -230,6 +236,14 @@ class LapPlanner(Node):
     # ------------------------------------------------------------------ 입력
     def on_odom(self, msg):
         self.speed = float(msg.twist.twist.linear.x)
+        if self.course_mode == 'saved':
+            p = msg.pose.pose.position
+            pose = (p.x, p.y, yaw_of(msg.pose.pose.orientation))
+            if (msg.header.frame_id == self.odom_frame and msg.child_frame_id == self.base_frame
+                    and all(map(math.isfinite, (*pose, self.speed)))):
+                self.odom_sample = (Time.from_msg(msg.header.stamp), pose)
+            else:
+                self.odom_sample = None
 
     def on_drive(self, msg):
         self.steer = float(msg.drive.steering_angle)
@@ -317,6 +331,9 @@ class LapPlanner(Node):
 
     def on_pose_reset(self, msg):
         self.pose_reset_stamp = Time.from_msg(msg.stamp)
+        self.odom_fallback.reset()
+        self.pending_scan = None
+        self.scan_received_stamp = None
         self.reanchor_recorder = self.recorder.started
         self.localization_ok = False
         self.scan_xy = None
@@ -335,13 +352,36 @@ class LapPlanner(Node):
             self.scan_xy = None
             return
         stamp = Time.from_msg(msg.header.stamp)
-        if self.pose_reset_stamp is not None and (stamp < self.pose_reset_stamp or not self.localization_ok):
+        if self.pose_reset_stamp is not None and stamp < self.pose_reset_stamp:
+            return
+        if self.course_mode == 'saved':
+            if self.scan_received_stamp is None or stamp > self.scan_received_stamp:
+                self.scan_received_stamp = stamp
+                self.pending_scan = msg
             return
         try:
-            tf = self.tf_buffer.lookup_transform(self.map_frame, msg.header.frame_id, Time())
+            self.scan_xy = self.project_scan(msg, self.map_frame, Time())
         except TransformException:
             self.scan_xy = None
             return
+        self.scan_stamp = stamp
+
+    def update_saved_scan(self, now_ros):
+        if self.pending_scan is None:
+            return
+        stamp = self.scan_received_stamp
+        if not 0 <= (now_ros - stamp).nanoseconds * 1e-9 < self.scan_max_age:
+            return
+        try:
+            # TF가 스캔보다 늦게 도착할 수 있어서 다음 제어 주기에 다시 시도한다.
+            self.scan_xy = self.project_scan(self.pending_scan, self.odom_frame, stamp)
+        except TransformException:
+            return
+        self.scan_stamp = stamp
+        self.pending_scan = None
+
+    def project_scan(self, msg, frame, stamp):
+        tf = self.tf_buffer.lookup_transform(frame, msg.header.frame_id, stamp)
         r = np.asarray(msg.ranges, dtype=float)
         a = msg.angle_min + np.arange(len(r)) * msg.angle_increment
         ok = np.isfinite(r) & (r > max(msg.range_min, 0.01)) & (r < min(msg.range_max, 4.0))
@@ -350,8 +390,7 @@ class LapPlanner(Node):
         # LiDAR가 뒤집혀 있으면(roll π) y가 반대: 3D 회전으로 정확히 변환
         R = _quat_to_rot(q.x, q.y, q.z, q.w)
         pts = np.stack([lx, ly, np.zeros_like(lx)], axis=1) @ R.T + np.array([t.x, t.y, t.z])
-        self.scan_xy = pts[:, :2]
-        self.scan_stamp = stamp
+        return pts[:, :2]
 
     def pose(self):
         """→ (x, y, yaw, TF 나이 [s]) 또는 None."""
@@ -465,49 +504,72 @@ class LapPlanner(Node):
 
     def step_saved(self, now, now_ros, pose):
         """저장 코스(premapped) 한 주기: 회피 상태 → 상태 기계 → MAP 명령 또는 mode_manager 요청."""
+        self.update_saved_scan(now_ros)
         sup = self.supervisor
-        loc_valid, loc_stamp, scan_xy, scan_stamp = (self.localization_ok, self.localization_stamp,
-                                                     self.scan_xy, self.scan_stamp)
-        loc_age = (now_ros - loc_stamp).nanoseconds * 1e-9 if loc_stamp is not None else math.inf
-        scan_age = (now_ros - scan_stamp).nanoseconds * 1e-9 if scan_stamp is not None else math.inf
+        loc_age = self.age_since(now_ros, self.localization_stamp)
+        scan_age = self.age_since(now_ros, self.scan_stamp)
         self.diag['loc'] = max(self.diag['loc'], loc_age)
         self.diag['scan'] = max(self.diag['scan'], scan_age)
-        loc_fresh = pose is not None and 0 <= loc_age < self.localization_max_age
-        if not self.stop_on_localization_loss and loc_fresh and not loc_valid:
-            if self.loc_loss_since is None:
-                self.loc_loss_since = now
-                self.get_logger().warn('[premapped] 정합 무효: 멈추지 않고 마지막 보정 + 오도메트리로 계속 주행')
-        elif self.loc_loss_since is not None:
-            self.get_logger().info(f'[premapped] 정합 무효 상태로 {now - self.loc_loss_since:.1f} s 주행 후 '
-                                   f'{"정합 회복" if loc_valid else "정지 조건 발생"}')
-            self.loc_loss_since = None
-        loc_ok = loc_fresh and (loc_valid or not self.stop_on_localization_loss)
-        scan = scan_xy if 0 <= scan_age < self.scan_max_age else None
-        ready = loc_ok and scan is not None
-        if ready:
-            why = ''
-        elif not loc_ok:
-            why = ('TF map→base_link 없음' if pose is None else
-                   f'위치 추정 {loc_age:.2f} s 동안 수신 없음' if loc_valid else '위치 추정 무효 (track_slam 매칭 실패)')
-        elif scan_age < self.scan_max_age:
-            why = '스캔 TF 변환 실패'
-        else:
-            why = f'스캔 {scan_age:.2f} s 동안 수신 없음'
+        scan_ok = self.scan_xy is not None and 0 <= scan_age < self.scan_max_age
+        odom = None
+        odom_age = math.inf
+        if self.odom_sample is not None:
+            stamp, sample = self.odom_sample
+            odom_age = self.age_since(now_ros, stamp)
+            if 0 <= odom_age < self.odom_max_age:
+                odom = sample
+        correction = None
+        matched_at = None
+        loc_fresh = 0 <= loc_age < self.localization_max_age
+        pose_fresh = pose is not None and pose[3] < self.localization_max_age
+        if self.localization_ok and loc_fresh and pose_fresh:
+            correction = self.map_correction(now_ros)
+            matched_at = self.localization_stamp.nanoseconds * 1e-9
+        stopped = abs(self.speed) <= sup.p.handoff_speed
+        replan = self.odom_fallback.lost and (sup.state == STOP or stopped)
+        can_fallback = (not self.stop_on_localization_loss and loc_fresh and pose_fresh and scan_ok
+                        and sup.state in (MAP, APPROACH) and self.control_source in ('map', 'approach'))
+        correction, using_odom, why = self.odom_fallback.step(
+            now, odom, correction, matched_at, can_fallback, stopped)
+        ready = correction is not None and scan_ok
+        if not scan_ok:
+            received_age = self.age_since(now_ros, self.scan_received_stamp)
+            why = ('스캔 TF 변환 실패' if 0 <= received_age < self.scan_max_age else
+                   f'스캔 {received_age:.2f} s 동안 수신 없음')
+        elif not loc_fresh:
+            why = f'위치 추정 상태 {loc_age:.2f} s 동안 수신 없음'
+        elif not pose_fresh:
+            why = 'TF map→base_link 없음 또는 오래됨'
+        if using_odom != self.using_odom_fallback:
+            if using_odom:
+                self.get_logger().warn('[premapped] 지도 정합 무효 → 오도메트리로 경로 추종 유지')
+            elif ready:
+                self.get_logger().info('[premapped] 지도 재정합 확인 → MAP 위치 보정')
+            self.using_odom_fallback = using_odom
+
+        av = self.avoidance
         follow, status = self.selected_tracker or self.tracker, 'clear'
         station = lateral = heading = 0.0
         if ready:
-            x, y, yaw, age = pose
-            follow, status = self.avoidance.update(now, (x, y), scan)
-            station, lateral, path_yaw = self.avoidance.station((x, y))
-            heading = (yaw - path_yaw + math.pi) % (2 * math.pi) - math.pi
-        av = self.avoidance
+            if replan and not using_odom:
+                av.reset()
+                self.tracker.idx = None
+            x, y, yaw = pose_in_map(odom, correction)
+            # 지도 보정이 바뀌어도 차량 자세와 스캔을 같은 보정으로 지도 좌표에 옮긴다.
+            dx, dy, ang = correction
+            c, s = math.cos(ang), math.sin(ang)
+            scan = self.scan_xy @ np.array([[c, s], [-s, c]]) + (dx, dy)
+            follow, status = av.update(now, (x, y), scan)
+            station, lateral, path_yaw = av.station((x, y))
+            heading = wrap_angle(yaw - path_yaw)
         if av.failure_note:
             self.get_logger().info(f'[premapped] {av.failure_note}')
             av.failure_note = None
         stuck_end = ((av.entry_s + av.exit_distance) if av.detour is not None else station + 0.3) % self.tracker.L
         state, cap, changed = sup.step(now, ready, status, av.block_distance, av.obstacle_end_s, self.speed,
                                        station, lateral, heading, self.tracker.L, why,
-                                       can_move=self.control_source != 'joy_hold', stuck_end_s=stuck_end)
+                                       can_move=self.control_source != 'joy_hold', stuck_end_s=stuck_end,
+                                       allow_disparity=not using_odom)
         if changed:
             self.get_logger().info(f'[premapped] → {state}: {changed}')
             if state != DISPARITY and self.selected_tracker is not None:
@@ -517,10 +579,9 @@ class LapPlanner(Node):
                 # 버리지 않으면 같은 경로가 '멈춘 상태에서 SQP 경로 있음'으로 곧바로 MAP을 다시 불러 1초마다 반복했다.
                 self.avoidance.reset()
         self.pub_request.publish(String(data=REQUEST[state]))
-        if state not in ('MAP', 'APPROACH'):
+        if state not in (MAP, APPROACH):
             self.publish_active(False)
             return
-        x, y, yaw, age = pose
         if follow is not self.selected_tracker:
             previous, self.selected_tracker = self.selected_tracker, follow
             follow.idx = None
@@ -529,7 +590,7 @@ class LapPlanner(Node):
                 self.get_logger().info('SQP 회피 경로 적용')
             elif previous is not None:
                 self.get_logger().info('센터라인 복귀')
-        v, steer, _, _, _ = follow.step(now, x, y, yaw, self.speed, self.steer, age, None)
+        v, steer, _, _, _ = follow.step(now, x, y, yaw, self.speed, self.steer, odom_age, None)
         out = AckermannDriveStamped()
         out.header.stamp = now_ros.to_msg()
         out.header.frame_id = self.base_frame
@@ -538,6 +599,25 @@ class LapPlanner(Node):
         self.pub_drive.publish(out)
         self.publish_active(True)
         self.active_time += 1.0 / self.rate_hz
+
+    @staticmethod
+    def age_since(now_ros, stamp):
+        return (now_ros - stamp).nanoseconds * 1e-9 if stamp is not None else math.inf
+
+    def map_correction(self, now_ros):
+        try:
+            tf = self.tf_buffer.lookup_transform(self.map_frame, self.odom_frame, Time())
+        except TransformException:
+            return None
+        stamp = Time.from_msg(tf.header.stamp)
+        if not 0 <= self.age_since(now_ros, stamp) < self.localization_max_age:
+            return None
+        # 재정합 신호가 새 지도 보정보다 먼저 도착할 수 있다. 다음 TF까지 기존 보정을 유지한다.
+        if self.odom_fallback.lost and stamp < self.localization_stamp:
+            return None
+        t = tf.transform
+        correction = (t.translation.x, t.translation.y, yaw_of(t.rotation))
+        return correction if all(map(math.isfinite, correction)) else None
 
     def step(self):
         t0 = time.perf_counter()
