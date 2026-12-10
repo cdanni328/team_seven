@@ -24,6 +24,7 @@ mode_manager:
     # lap_planner 상태 기계 요청대로 선택: MAP / 접근(SQP 재시도) / 정지 / Disparity(통과 가능할 때 전진,
     # 멈춘 채 통과 불가면 천천히 후진하며 확인). wait_for_repeat·repeat_trust 등 기존 전환 조건은 쓰지 않는다.
     use_request: true
+    limit_map_speed: false   # MAP·APPROACH는 경로 속도 사용. 원본 LiDAR의 안전 정지(상한 0)는 적용
     # 멈추면(정면 안전 정지) 곧게 후진하며 Disparity 통과 가능·SQP 경로를 기다린다. 후진 합계 상한과 후진 시작 횟수 상한
     max_reverse: 2.5          # [m]
     max_reverse_cycles: 3
@@ -66,7 +67,7 @@ lap_planner:
     # 곡률 0.7이면 코너 앞 박스는 회피 경로를 못 만들었고, 대신 L1을 0.5 → 0.3 m로 줄여 S자에서 안쪽으로
     # 파고드는 추종 오차를 0.10 → 0.05 m로 줄였다 (오프라인 추종 시뮬레이션)
     detour_curvature_ratio: 1.0
-    detour_speed: 1.0             # [m/s]
+    detour_speed_ratio: 0.80      # 저장 코스의 적용 최고속도 대비 회피 속도 상한 비율
     detour_l1: 0.3                # [m]
     detour_accept_lateral: 0.20   # [m]
     # 회피 여유 = 차 반폭(0.15) + 이 값. 필요한 틈 ≈ (0.15 + 0.10 + 0.02) + (0.15 + 0.05) = 0.47 m.

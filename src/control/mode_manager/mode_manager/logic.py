@@ -47,6 +47,7 @@ class Params:
         #   map·approach → MAP 명령, stop → 정지, disparity → 통과 가능하면 Disparity 전진,
         #   멈춘 채 통과 불가면 천천히 곧게 후진하며 통과 가능해질 때까지 확인한다.
         self.use_request = False
+        self.limit_map_speed = True    # MAP·APPROACH에 원본 LiDAR의 양수 속도 상한 적용 (0은 항상 정지)
         self.request_timeout = 0.5      # 요청이 이보다 오래되면 정지 [s]
         self.reverse_wait = 0.5         # Disparity에서 멈춘 채 통과 불가가 이만큼 이어지면 후진 [s]
         self.reverse_speed = 0.3        # [m/s]
@@ -214,7 +215,7 @@ class ModeLogic:
     def step_request(self, now, scan, duct_cmd, repeat_cmd, speed_limit, request, passable, armed=True):
         """premapped (use_request): lap_planner 요청대로 명령을 고른다 → (속도, 조향, 모드, None).
         request: 'map' / 'approach' / 'disparity' / 'stop' 또는 None(끊김). passable: Disparity 통과 가능(/duct/passable).
-        speed_limit: 원본 LiDAR 정면 속도 상한 (0 = 정면 0.4 m 안 막힘). 후진할 때는 대신 뒤쪽을 확인한다."""
+        speed_limit: 원본 LiDAR 정면 속도 상한 (0 = 안전 정지). 후진할 때는 대신 뒤쪽을 확인한다."""
         p = self.p
         dt = 1.0 / p.rate_hz
         self.notice = None
@@ -226,7 +227,8 @@ class ModeLogic:
         if not armed or request in (None, 'stop'):
             cmd, self.source, limit = (0.0, self.steer), 'stop', 0.0
         elif request in ('map', 'approach'):
-            cmd, self.source, limit = (repeat_cmd or (0.0, self.steer)), request, speed_limit
+            cmd, self.source = (repeat_cmd or (0.0, self.steer)), request
+            limit = speed_limit if p.limit_map_speed or front_blocked else None
             if repeat_cmd is None:
                 self.source = 'stop'
         else:

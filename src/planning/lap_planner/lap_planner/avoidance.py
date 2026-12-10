@@ -52,13 +52,13 @@ class LocalAvoidance:
           detour  검증된 SQP 회피 경로를 따라감
           blocked 경로 앞이 막혔는데 쓸 수 있는 회피 경로가 아직 없음. 따라갈 경로는 그대로 두고
                   block_distance(그 경로를 따라 막힌 곳까지 거리)와 obstacle_end_s(원래 경로 기준 물체 끝)를
-                  채운다. 호출 측은 감속하며 다가가고, 그동안 여기서 계속 다시 계획한다.
+                  채운다. 호출 측은 정지 거리를 판단하고, 여기서 계속 다시 계획한다.
     """
 
     def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2),
                  accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
                  obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0,
-                 rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15):
+                 rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15, detour_speed_ratio=None):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
@@ -66,6 +66,7 @@ class LocalAvoidance:
         curvature_ratio: 회피 경로 곡률 상한 = 이 비율 × 조향 한계 곡률. 0.7로 두면 위 왼쪽 코너 앞 박스는
         어느 위치에서도 회피 경로를 만들지 못했다.
         detour_speed: 회피 구간 최고속도 [m/s].
+        detour_speed_ratio: 주면 회피 속도 상한을 원래 코스 최고속도의 이 비율로 설정한다.
         detour_l1: 회피 경로 추종의 L1 전방 주시 거리 기본값·최솟값 [m]. 원래 0.5 m면 반경 0.8 m S자에서
         안쪽으로 약 0.1~0.2 m 파고들어 박스에 닿았다. 0.3 m면 횡오차가 절반으로 준다.
         obstacle_margin / wall_margin: 회피 경로와 물체 / 벽 사이 여유 = 차 반폭 + 이 값 [m]. wall_margin이 None이면
@@ -90,6 +91,10 @@ class LocalAvoidance:
         self.accept_lateral = accept_lateral
         self.curvature_limit = curvature_ratio * np.tan(params.max_steer) / params.wheelbase
         self.detour_speed = detour_speed
+        if detour_speed_ratio is not None:
+            if not 0.0 < detour_speed_ratio <= 1.0:
+                raise ValueError('detour_speed_ratio는 0보다 크고 1 이하여야 합니다')
+            self.detour_speed = detour_speed_ratio * float(base.v.max())
         self.detour_params = copy.copy(base.p)
         self.detour_params.q_l1 = self.detour_params.l1_min = detour_l1
         self.normals = normals_closed(base.P)

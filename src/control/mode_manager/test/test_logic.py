@@ -220,6 +220,19 @@ def test_request_selects_map_approach_and_stop():
     assert v == 0.
 
 
+@pytest.mark.parametrize('drive_request', ['map', 'approach'])
+def test_premapped_can_keep_map_speed_with_front_stop_enabled(drive_request):
+    capped = ModeLogic(Params(use_request=True))
+    _, (v, *_) = _req(capped, 0., 1.0, drive_request, False, limit=0.5)
+    assert v == pytest.approx(0.5)
+
+    uncapped = ModeLogic(Params(use_request=True, limit_map_speed=False))
+    t, (v, *_) = _req(uncapped, 0., 1.0, drive_request, False, limit=0.5)
+    assert v == pytest.approx(REPEAT_CMD[0])
+    _, (v, *_) = _req(uncapped, t, DT, drive_request, False, limit=0.0)
+    assert v == 0.0
+
+
 def test_disparity_moves_only_when_passable_and_reverses_when_blocked():
     lg = ModeLogic(Params(use_request=True))
     t, (v, *_) = _req(lg, 0., 0.3, 'disparity', False)      # 넘겨받은 직후 통과 불가 → 정지
@@ -292,7 +305,7 @@ def test_disparity_keeps_going_through_flickering_passable():
 
 def test_disparity_treats_crawl_only_speed_limit_as_blocked():
     # 정면 속도 상한이 실차가 움직일 수 있는 최저 속도보다 낮으면 전진하지 않고 후진으로 넘어간다 (ESC 데드밴드).
-    lg = ModeLogic(Params(use_request=True, min_drive_speed=0.3))
+    lg = ModeLogic(Params(use_request=True, limit_map_speed=False, min_drive_speed=0.3))
     t, _ = _req(lg, 0., 0.3, 'disparity', True, limit=0.2)
     assert lg.disp_state != 'forward' and lg.source == 'stop'
     t, _ = _req(lg, t, 0.6, 'disparity', True, limit=0.2)

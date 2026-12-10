@@ -124,9 +124,11 @@ class LapPlanner(Node):
             wall_margin = f('detour_wall_margin', -1.0)     # 음수 = 경로 생성 여유(car_half_width + safety_margin)
             block_margin = f('detour_block_margin', -1.0)   # 음수 = 추종기 obstacle_margin
             body_front = f('detour_body_front', -1.0)       # 음수 = 차체 모서리 검사 안 함
+            speed_ratio = f('detour_speed_ratio', 0.0)      # 0이면 기존 detour_speed [m/s] 사용
             self.avoid_args = dict(accept_lateral=f('detour_accept_lateral', 0.20),
                                    curvature_ratio=f('detour_curvature_ratio', 1.0),
                                    detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3),
+                                   detour_speed_ratio=speed_ratio or None,
                                    obstacle_margin=f('detour_obstacle_margin', 0.15),
                                    wall_margin=None if wall_margin < 0 else wall_margin,
                                    cell_pad=f('detour_cell_pad', 0.04),

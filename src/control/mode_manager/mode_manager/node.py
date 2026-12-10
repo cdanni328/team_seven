@@ -42,7 +42,7 @@ class ModeManager(Node):
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
         kw['max_reverse_cycles'] = int(self.declare_parameter('max_reverse_cycles', int(d.max_reverse_cycles)).value)
         kw['initial_mode'] = str(self.declare_parameter('initial_mode', d.initial_mode).value).upper()
-        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only', 'use_request']:
+        for n in ['use_repeat', 'repeat_in_lane', 'wait_for_repeat', 'repeat_only', 'use_request', 'limit_map_speed']:
             kw[n] = bool(self.declare_parameter(n, bool(getattr(d, n))).value)
         kw['repeat_trust'] = float(self.declare_parameter('repeat_trust', float(d.repeat_trust)).value)
         kw['lane_mode_command'] = str(self.declare_parameter('lane_mode_command', d.lane_mode_command).value).lower()

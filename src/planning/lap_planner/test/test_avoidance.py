@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from scipy.spatial import cKDTree
 
 from lap_planner.avoidance import LocalAvoidance
@@ -41,22 +42,23 @@ def test_sqp_detour_rejoins_and_rejects_blocked_corridor():
             assert result is None
 
 
-def _circle_planner(width=1.):
+def _circle_planner(width=1., speed=1.5, **avoidance):
     resolution = 0.05
     x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
                        -6 + (np.arange(240) + 0.5) * resolution)
     grid = GridMap((abs(np.hypot(x, y) - 4.) > width) * 100, resolution, -6., -6.)
     angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
-    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, 1.5))
-    return base, LocalAvoidance(base, grid, BuildParams())
+    base = PathTracker(np.column_stack((4 * np.cos(angles), 4 * np.sin(angles))), np.full(252, speed))
+    return base, LocalAvoidance(base, grid, BuildParams(), **avoidance)
 
 
 def _box(center):
     return center + np.array([[u, v] for u in np.linspace(-0.10, 0.10, 8) for v in (-0.10, 0.10)])
 
 
-def test_blocked_route_reports_distance_and_keeps_planning():
-    base, planner = _circle_planner()
+@pytest.mark.parametrize(('speed', 'detour_speed'), [(1.5, 1.2), (2.5, 2.0)])
+def test_blocked_route_reports_distance_and_plans_speed_limited_detour(speed, detour_speed):
+    base, planner = _circle_planner(speed=speed, detour_speed_ratio=0.8)
     xy = base.point_at(0.)
     try:
         # 회피 경로가 아직 없으면 원래 경로를 따라가며 막힌 곳까지 거리와 물체 끝을 알려 주고 계획을 시작한다.
@@ -68,8 +70,9 @@ def test_blocked_route_reports_distance_and_keeps_planning():
         follow, status = planner.update(0.5, xy, _box(base.point_at(3.0)))
         assert status == 'detour' and follow is planner.detour
         moved = np.linalg.norm(follow.P - base.P, axis=1) > 1e-6
-        assert moved.any() and max(follow.v[moved]) <= planner.detour_speed + 1e-9   # 회피 구간 속도 상한
-        assert max(follow.v) > planner.detour_speed                                   # 원래 경로 부분은 그대로
+        assert planner.detour_speed == pytest.approx(detour_speed)
+        assert moved.any() and max(follow.v[moved]) <= detour_speed + 1e-9
+        assert max(follow.v) > detour_speed
     finally:
         planner.close()
 
