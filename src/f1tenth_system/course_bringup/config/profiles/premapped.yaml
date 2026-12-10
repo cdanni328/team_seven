@@ -43,6 +43,9 @@ lap_planner:
     course_mode: saved
     enable_repeat: true
     v_cap: 7.0
+    # 정합이 무효(점수 미달)여도 멈추지 않고 마지막 map→odom 보정 + 오도메트리로 계속 달린다.
+    # TF 없음·스캔 끊김·localization_ok 메시지 끊김(track_slam 정지)은 그대로 정지. 정합 복귀는 track_slam이 자동으로 한다
+    stop_on_localization_loss: false
     # 회피 경로가 없을 때: 감속하며 SQP 재시도, 막힌 곳 바로 앞에서 정면 안전 정지로 멈춘 채 handoff_time이 지나면
     # Disparity(통과 가능하면 전진, 아니면 후진하며 확인. 그동안 SQP 경로가 생기면 MAP).
     # 장애물 끝 + rejoin_margin을 지나 경로 가까이 오면 MAP

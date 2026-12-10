@@ -38,6 +38,8 @@ lap_planner:
     # 이보다 오래된 위치 추정 결과(/track_slam/localization_ok)·스캔이면 MAP을 멈춘다 [s].
     # localization_ok는 약 8 Hz(최대 간격 ~0.24 s)라 0.30이면 lap_planner 루프가 조금만 늦어도 해제됐다.
     localization_max_age: 0.5
+    # premapped: track_slam 정합이 무효(점수 미달)일 때 정지할지. false면 마지막 보정 + 오도메트리로 계속 달린다
+    stop_on_localization_loss: true
     scan_max_age: 0.5           # 저장 코스 회피(LocalAvoidance)에 쓰는 스캔
     lane_path_timeout: 0.25     # 좌·우 카메라 경계의 최대 나이 [s]
     # 카메라 차선 경계와 차량·경로 사이 최소 여유 [m]. 경로 생성 여유(car_half_width + safety_margin)보다 작아야 한다:

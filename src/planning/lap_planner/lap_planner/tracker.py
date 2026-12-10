@@ -25,6 +25,9 @@ class TrackerParams:
         self.l1_min = 0.5
         self.l1_max = 2.0
         self.speed_step = math.inf       # 현재 실측 속도에서 한 번에 요청할 수 있는 증가량 [m/s]
+        # 실측 속도 + speed_step만으로는 멈춘 실차가 출발하지 못한다 (0.2 m/s는 정지 마찰을 못 이겨 실측 속도가
+        # 계속 0 → 명령도 계속 0.2). 경로 목표 속도가 이보다 크면 최소 이 속도를 요청한다. 가속 한계는 mode_manager.
+        self.start_speed = 0.0
         self.predict_t = 0.1
         self.speed_lookahead = 0.5       # 이 거리 앞까지 속도 프로파일 최솟값 [m]
         self.search_window = 40          # 가장 가까운 점은 직전 인덱스 ±이 범위에서만
@@ -206,7 +209,7 @@ class PathTracker:
         if steer_cmd is None:
             steer_cmd = math.atan(p.wheelbase * curvature)
         steer_cmd = max(-p.max_steer, min(p.max_steer, steer_cmd))
-        speed_cmd = min(self.speed_ahead(ip), max(0.0, v) + p.speed_step)
+        speed_cmd = min(self.speed_ahead(ip), max(p.start_speed, max(0.0, v) + p.speed_step))
 
         reasons = []
         if tf_age > p.tf_max_age:

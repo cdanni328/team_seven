@@ -484,3 +484,17 @@ def test_fsm_record_only_and_failed():
     assert g.state == FAILED
     assert not g.lap_completed(3)
     assert g.state == FAILED
+
+
+def test_saved_course_tracker_starts_from_standstill():
+    """실측 속도 + speed_step만으로는 멈춘 실차가 출발하지 못한다(0.2 m/s 명령 → 정지 마찰로 실측 0 유지).
+    start_speed가 있으면 정지 상태에서도 그 속도 이상을 요청하고, 경로 목표 속도는 넘지 않는다."""
+    path = np.stack([np.linspace(0.0, 10.0, 101), np.zeros(101)], axis=1)
+    tp = TrackerParams(speed_step=0.2)
+    v0, *_ = PathTracker(path, np.full(101, 1.5), tp).step(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert v0 == pytest.approx(0.2)                      # 예전 동작: 정지 상태에서 0.2 m/s에 머묾
+    tp = TrackerParams(speed_step=0.2, start_speed=0.8)
+    v1, *_ = PathTracker(path, np.full(101, 1.5), tp).step(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert v1 == pytest.approx(0.8)
+    v2, *_ = PathTracker(path, np.full(101, 0.5), tp).step(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    assert v2 == pytest.approx(0.5)                      # 목표 속도가 더 낮으면 목표 속도

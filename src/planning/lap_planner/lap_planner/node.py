@@ -85,6 +85,10 @@ class LapPlanner(Node):
         self.map_wait = f('map_wait', 2.5)
         self.lane_path_timeout = f('lane_path_timeout', 0.25)
         self.localization_max_age = f('localization_max_age', 0.5)
+        # false면 premapped에서 track_slam 정합이 무효여도 멈추지 않고 마지막 보정(map→odom) + 오도메트리로 계속 달린다.
+        # TF 없음, 스캔 끊김, localization_ok 메시지 자체가 끊긴 경우(track_slam 정지)는 그대로 정지한다.
+        self.stop_on_localization_loss = bool(dp('stop_on_localization_loss', True).value)
+        self.loc_loss_since = None      # 정합 무효인 채 계속 달린 시작 시각 (로그용)
         self.scan_max_age = f('scan_max_age', 0.5)
         self.recorder = LapRecorder(f('record_ds', 0.05), f('min_lap_length', 15.0), f('gate_half_width', 1.0))
         self.bp = build_params_from(f)
@@ -127,6 +131,7 @@ class LapPlanner(Node):
                                    cluster_gap=f('detour_cluster_gap', 0.5), opt_timeout=f('detour_opt_timeout', 0.15))
             # 회피 계획에 쓰는 지도의 벽 팽창 칸 수. 기본 1칸(경로 생성과 같음)은 여유에 5~7 cm를 더 붙인다
             self.detour_map_inflate = int(dp('detour_map_inflate', 1).value)
+            self.tp.start_speed = self.bp.v_min_repeat     # 멈춘 차도 출발하도록 최소 명령 속도 (기본 0.8 m/s)
         lut_path = os.path.expanduser(str(dp('steering_lut_csv', '').value))
         self.steering_lookup = None
         if self.enable_repeat:
@@ -467,7 +472,16 @@ class LapPlanner(Node):
         scan_age = (now_ros - scan_stamp).nanoseconds * 1e-9 if scan_stamp is not None else math.inf
         self.diag['loc'] = max(self.diag['loc'], loc_age)
         self.diag['scan'] = max(self.diag['scan'], scan_age)
-        loc_ok = pose is not None and loc_valid and 0 <= loc_age < self.localization_max_age
+        loc_fresh = pose is not None and 0 <= loc_age < self.localization_max_age
+        if not self.stop_on_localization_loss and loc_fresh and not loc_valid:
+            if self.loc_loss_since is None:
+                self.loc_loss_since = now
+                self.get_logger().warn('[premapped] 정합 무효: 멈추지 않고 마지막 보정 + 오도메트리로 계속 주행')
+        elif self.loc_loss_since is not None:
+            self.get_logger().info(f'[premapped] 정합 무효 상태로 {now - self.loc_loss_since:.1f} s 주행 후 '
+                                   f'{"정합 회복" if loc_valid else "정지 조건 발생"}')
+            self.loc_loss_since = None
+        loc_ok = loc_fresh and (loc_valid or not self.stop_on_localization_loss)
         scan = scan_xy if 0 <= scan_age < self.scan_max_age else None
         ready = loc_ok and scan is not None
         if ready:
