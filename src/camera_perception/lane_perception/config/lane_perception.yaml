@@ -5,7 +5,7 @@ lane_perception:
   ros__parameters:
     image_topic: /camera/image_raw
     camera_info_topic: /camera/camera_info   # bev_homography.yaml이 rectified: true면 이 K, D로 왜곡 보정
-    mask_backend: hsv          # hsv / yolo (yolo는 구현명세서 6.2)
+    mask_backend: yolo         # hsv / yolo (yolo는 구현명세서 6.2). check-yolo 브랜치: 학습된 YOLO-seg 사용
     yolo_model: ~/lane_yolo/lane_v2_fp16.engine   # 젯슨 TensorRT 엔진 (git에 없음, 드라이브 lane_runs/v2에서 만듦)
     yolo_conf: 0.25            # 이 점수 미만 검출은 버림
     yolo_iou: 0.5              # 겹친 검출 정리(NMS) 기준
