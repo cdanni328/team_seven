@@ -5,6 +5,47 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
 [docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
+## Jetson 실차 빠른 실행
+
+Jetson의 Bash 터미널에서 실행한다. 각 블록은 별도 터미널에서 복사해 사용할 수 있다.
+
+**새 지도 매핑**
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 launch course_bringup race_launch.py profile:=mapping use_rviz:=false course_file:="$PWD/maps/survey.zip"
+```
+
+**매핑 중 즉시 저장** — 서비스 응답의 success와 저장 경로를 확인하고 매핑 터미널에서 Ctrl+C를 누른다.
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 service call /track_slam/save_map std_srvs/srv/Trigger '{}'
+```
+
+**새 지도에서 글로벌 경로 생성**
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 run lap_planner build_course --map maps/survey.map.zip --out maps/survey.zip --free-start --set v_cap=5.0
+```
+
+**검증에 쓴 12월 16일 코스로 premapped 실행** — 새로 생성한 경로를 쓰려면 파일명을 survey.zip으로 바꾼다.
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=false course_file:="$PWD/maps/track_20261216_010305_vcap5.zip"
+```
+
+**Rosbag 녹화** — Ctrl+C로 종료하고 metadata.yaml이 생성될 때까지 기다린다.
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+mkdir -p ~/rosbags
+ros2 bag record -o "$HOME/rosbags/premapped_$(date +%Y%m%d_%H%M%S)" /scan /scan_fused /tf /tf_static /odom /drive /repeat/drive /commands/motor/speed /sensors/core /lap_planner/request /lap_planner/state /lap_planner/path /track_slam/localization_ok /duct/passable /source /mode /lap /joy_teleop/mode /rosout /map
+```
+
+[12월 16일 주행 분석과 시뮬레이션 결과](docs/gpt-test/REPORT.md)
+
 ## 수동 사전 매핑과 첫 바퀴부터 MAP 추종
 
 차량 워크스페이스를 빌드하고 `install/setup.bash`(zsh에서는 `install/setup.zsh`)를 불러온 뒤 사용한다.
@@ -208,9 +249,9 @@ VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는
 `src/f1tenth_system/f1tenth_stack/config/vesc.yaml`에서 실측하며 고친다.
 
 주의:
-- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`은 아직 Miru 차량 값 그대로다.
-  처음엔 바퀴를 띄운 상태에서 보정한다.
-- 안전 시작값만 미리 낮춰 두었다: `current_max` 40 A, `speed_min/max` ±15000 ERPM(약 3.5 m/s),
+- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`은 차량별로 확인한다. 이 저장소의 team_seven 보정값은 속도 gain 3448, 조향 gain −0.85, offset 0.453이다.
+  보정 기록은 같은 파일의 주석을 참고한다.
+- 안전 시작값만 미리 낮춰 두었다: `current_max` 40 A, `speed_min/max` ±15000 ERPM(저장소 설정 3448 기준 약 4.35 m/s),
   `joy_teleop.yaml` 조이스틱 최고 속도 0.8 m/s. 보정 후 속도를 올릴 때 함께 올린다.
 - 직진 거리 테스트(`speed_to_erpm_gain` 보정, bringup 실행 중 다른 터미널에서, 조이스틱 deadman 대기):
   ```bash

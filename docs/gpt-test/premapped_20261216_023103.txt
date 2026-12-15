@@ -1,0 +1,26 @@
+  2.608 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 24.749 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 24.925 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 24.951 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 25.001 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 36.824 lap_planner   [premapped] SQP 실패 (곡률 초과 4, 차체-장애물 여유 부족 1, 통로 폭 부족 1)
+ 47.985 lap_planner   [premapped] SQP 실패 (곡률 초과 1, 차체-장애물 여유 부족 1, 차체-벽 여유 부족 3, 통로 폭 부족 1)
+ 48.255 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 59.796 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 3)
+ 60.036 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 3)
+ 60.150 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 62.613 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 62.777 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 63.282 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 63.911 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 63.954 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 64.225 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 64.437 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 64.900 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 65.074 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 65.331 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 65.522 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 65.873 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 66.195 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 66.401 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 66.679 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)

@@ -56,7 +56,7 @@ class LocalAvoidance:
                   채운다. 호출 측은 정지 거리를 판단하고, 여기서 계속 다시 계획한다.
     """
 
-    def __init__(self, base, grid, params, lookahead=3.5, leads=(1.5, 1.2, 1.8, 2.2),
+    def __init__(self, base, grid, params, lookahead=3.8, leads=(1.5, 1.2, 1.8, 2.2),
                  accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
                  obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0,
                  rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15, detour_speed_ratio=None,
@@ -210,7 +210,23 @@ class LocalAvoidance:
         limit = self.block_limit
         gap, _ = cKDTree(points).query(samples)
         near = cKDTree(samples).query(points)[0] < limit
-        first = np.flatnonzero(gap < limit)
+        blocked = gap < limit
+        if self.body is not None:
+            # Sweep the front and rear overhang through each path segment.
+            direction = np.diff(samples, axis=0)
+            length = np.linalg.norm(direction, axis=1)
+            tangent = direction / np.maximum(length[:, None], 1e-9)
+            normal = np.column_stack((-tangent[:, 1], tangent[:, 0]))
+            delta = points[None, :, :] - samples[:-1, None, :]
+            along = np.einsum('ijd,id->ij', delta, tangent)
+            across = np.einsum('ijd,id->ij', delta, normal)
+            margin = max(0., limit - self.params.car_half_width)
+            inside = ((along >= -self.body[0] - margin)
+                      & (along <= (length + self.body[1] + margin)[:, None])
+                      & (np.abs(across) <= limit))
+            blocked[:-1] |= inside.any(axis=1)
+            near |= inside.any(axis=0)
+        first = np.flatnonzero(blocked)
         return (float(offsets[first[0]]) if len(first) else None), near
 
     def blocked(self, tracker, xy, points):
@@ -265,6 +281,16 @@ class LocalAvoidance:
         """회피 경로 → (경로, 속도, 진입 위치, 회피 구간 길이) 또는 None.
         장애물 묶음마다 좌우 통로의 중앙을 목표로 한다. 검증된 후보 중 최소 여유가 가장 큰
         경로를 고르고, 여유가 같으면 장애물 옆에서 통로 중앙에 더 가까운 경로를 고른다."""
+        result = self._plan_window(station, points, indices, ahead, hit, pose, self.rejoin_distance)
+        # Try alternate rejoin points when the nominal exit exceeds steering limits.
+        for adjustment in (1.0, -0.5):
+            if result is not None or pose is None or '곡률 초과' not in self.last_failure:
+                break
+            result = self._plan_window(station, points, indices, ahead, hit, pose,
+                                       max(0.5, self.rejoin_distance + adjustment))
+        return result
+
+    def _plan_window(self, station, points, indices, ahead, hit, pose, rejoin):
         base = self.base
         entry = self._entry_offsets(station, pose) if pose is not None else None
         if pose is not None and entry is None:
@@ -273,15 +299,15 @@ class LocalAvoidance:
         if self.obstacle_depth > 0:
             points, indices, ahead, hit = self._add_hidden_depth(station, points, indices, ahead, hit)
         distance = (base.s - station) % base.L
-        end = min(float(ahead[hit].max()) + self.obstacle_depth + self.rejoin_distance, base.L * 0.45)
         # Each observed point excludes a disk around itself. Intersect that
         # disk with each waypoint's normal to obtain its actual lateral bounds.
         planning_clearance = self.clearance + self.cell_pad
-        nearby = (ahead >= max(0., ahead[hit].min() - 0.35)) & (ahead <= ahead[hit].max() + 0.35)
+        nearby = (ahead >= max(0., ahead[hit].min() - 0.35)) & (ahead <= max(self.lookahead, ahead[hit].max() + 0.35))
         nearby &= np.linalg.norm(points - base.P[indices], axis=1) < 0.65
         if not np.any(nearby):
             self.last_failure = '회피할 장애물 단면 없음'
             return None
+        end = min(float(ahead[nearby].max()) + self.obstacle_depth + rejoin, base.L * 0.45)
         obstacle_delta = points[nearby][None, :, :] - base.P[:, None, :]
         tangents = np.column_stack((self.normals[:, 1], -self.normals[:, 0]))
         longitudinal = np.einsum('nmd,nd->nm', obstacle_delta, tangents)
@@ -357,7 +383,8 @@ class LocalAvoidance:
                     offsets = np.zeros(len(base.P))
                     offsets[window] = local
                     path = base.P + offsets[:, None] * self.normals
-                    reason, clearance = self._check_path(path, offsets, region, obstacles)
+                    reason, clearance = self._check_path(path, offsets, region, obstacles,
+                                                         region if entry is not None else None)
                     if reason:
                         fails[reason] += 1
                         continue
@@ -395,14 +422,17 @@ class LocalAvoidance:
                 for fraction in (0.75, 0.50, 0.25):
                     yield smooth + fraction * (centered - smooth)
 
-    def _check_path(self, path, offsets, region, obstacles):
+    def _check_path(self, path, offsets, region, obstacles, driven=None):
         """기존 곡률·여유 제약을 모두 검사하고 통과한 경로의 최소 여유를 반환한다."""
         moved = np.abs(offsets) > 1e-6
         if not np.any(moved):
             return '우회 이동 없음', None
         # 원래 코스의 좁은 구간은 다시 검사하지 않고 바뀐 점과 이음매를 본다.
         joined = np.flatnonzero(moved | np.roll(moved, 1) | np.roll(moved, -1))
-        if np.max(np.abs(curvature_closed(path)[joined])) > self.curvature_limit:
+        # Pose-anchored paths contain a bookkeeping splice behind the vehicle.
+        # Check steering on the entry segment, driven detour and its rejoin.
+        steering_indices = joined if driven is None else np.intersect1d(joined, driven)
+        if len(steering_indices) and np.max(np.abs(curvature_closed(path)[steering_indices])) > self.curvature_limit:
             return '곡률 초과', None
         wall = np.min(self.grid.clearance(segment_points(path, joined)))
         if wall < self.wall_margin:

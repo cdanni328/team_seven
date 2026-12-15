@@ -7,6 +7,7 @@
       /repeat/drive, /repeat/active
 mode_manager가 최종 /drive를 발행한다.
 """
+from collections import deque
 import datetime
 import json
 import math
@@ -104,7 +105,7 @@ class LapPlanner(Node):
             self.odom_frame = str(dp('odom_frame', 'odom').value)
             self.odom_max_age = f('odom_max_age', 0.2)
             self.odom_sample = None
-            self.pending_scan = None
+            self.pending_scans = deque(maxlen=4)
             self.scan_received_stamp = None
             self.odom_fallback = OdomFallback(
                 f('odom_fallback_time', 1.0), f('odom_fallback_distance', 0.8),
@@ -118,7 +119,7 @@ class LapPlanner(Node):
                 setattr(self.tp, key, value)
             self.supervisor = PremappedSupervisor(SupervisorParams(
                 near_distance=f('approach_near_distance', 0.8), hold_distance=f('approach_hold_distance', 0.0),
-                handoff_time=f('handoff_time', 0.5),
+                approach_decel=f('approach_decel', 0.0), handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
             wall_margin = f('detour_wall_margin', -1.0)     # 음수 = 경로 생성 여유(car_half_width + safety_margin)
@@ -334,7 +335,7 @@ class LapPlanner(Node):
     def on_pose_reset(self, msg):
         self.pose_reset_stamp = Time.from_msg(msg.stamp)
         self.odom_fallback.reset()
-        self.pending_scan = None
+        self.pending_scans.clear()
         self.scan_received_stamp = None
         self.reanchor_recorder = self.recorder.started
         self.localization_ok = False
@@ -359,7 +360,7 @@ class LapPlanner(Node):
         if self.course_mode == 'saved':
             if self.scan_received_stamp is None or stamp > self.scan_received_stamp:
                 self.scan_received_stamp = stamp
-                self.pending_scan = msg
+                self.pending_scans.append((stamp, msg))
             return
         try:
             self.scan_xy = self.project_scan(msg, self.map_frame, Time())
@@ -369,18 +370,21 @@ class LapPlanner(Node):
         self.scan_stamp = stamp
 
     def update_saved_scan(self, now_ros):
-        if self.pending_scan is None:
-            return
-        stamp = self.scan_received_stamp
-        if not 0 <= (now_ros - stamp).nanoseconds * 1e-9 < self.scan_max_age:
-            return
-        try:
-            # TF가 스캔보다 늦게 도착할 수 있어서 다음 제어 주기에 다시 시도한다.
-            self.scan_xy = self.project_scan(self.pending_scan, self.odom_frame, stamp)
-        except TransformException:
-            return
-        self.scan_stamp = stamp
-        self.pending_scan = None
+        # Try the newest scan with an available acquisition-time transform.
+        for stamp, msg in reversed(self.pending_scans):
+            age = (now_ros - stamp).nanoseconds * 1e-9
+            if age >= self.scan_max_age:
+                break
+            if age < 0:
+                continue
+            try:
+                self.scan_xy = self.project_scan(msg, self.odom_frame, stamp)
+            except TransformException:
+                continue
+            self.scan_stamp = stamp
+            while self.pending_scans and self.pending_scans[0][0] <= stamp:
+                self.pending_scans.popleft()
+            break
 
     def project_scan(self, msg, frame, stamp):
         tf = self.tf_buffer.lookup_transform(frame, msg.header.frame_id, stamp)

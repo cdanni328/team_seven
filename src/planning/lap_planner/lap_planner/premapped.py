@@ -90,6 +90,7 @@ class SupervisorParams:
         self.near_distance = 0.8        # 막힌 곳이 이보다 가까울 때 멈추면 정면 안전 정지로 보고 handoff_time 뒤 넘긴다 [m]
         self.hold_distance = 0.0        # >0이면 회피 경로 없이 막힌 곳이 이보다 가까워지면 멈춘다 [m]. 더 다가가면 SQP가
                                         # 꺾을 거리가 없어(약 1.2 m 필요) 실패만 하다 충돌 직전까지 붙고 오래 후진했다 (1204_1756)
+        self.approach_decel = 0.0
         self.handoff_speed = 0.05       # 이보다 느리면 멈춘 것으로 본다 [m/s]
         self.handoff_time = 0.5         # APPROACH에서 이만큼 멈춰 있으면 DISPARITY [s]
         self.stuck_time = 1.0           # MAP 중 이만큼 멈춰 있으면 DISPARITY [s] (조이스틱 정지는 제외)
@@ -160,6 +161,8 @@ class PremappedSupervisor:
             return self._set(MAP, 'SQP 회피 경로 적용' if status == 'detour' else '경로 앞 비어 있음',
                              before, inf=True)
         cap = 0.0 if block_distance is not None and block_distance <= p.hold_distance else math.inf
+        if p.approach_decel > 0 and block_distance is not None:
+            cap = math.sqrt(2 * p.approach_decel * max(0., block_distance - p.hold_distance))
         # 막힌 곳 바로 앞에서 멈췄으면(정면 안전 정지) handoff_time, 그 전에 멈췄으면(출발 직후 가속 전 등) stuck_time
         at_stop = block_distance is not None and block_distance <= p.near_distance
         wait = p.handoff_time if at_stop else p.stuck_time

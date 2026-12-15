@@ -475,7 +475,7 @@ class Sim(Node):
                 marker.scale.x = marker.scale.y = self.gres
                 marker.scale.z = height
                 marker.color = col
-                marker.points = [Point(x=x, y=y, z=height / 2) for x, y in points]
+                marker.points = [Point(x=float(x), y=float(y), z=height / 2) for x, y in points]
                 ma.markers.append(marker)
             gate = base('start_line', 0, Marker.LINE_LIST)
             gate.scale.x, gate.color = .04, color(1., 1., 1.)

@@ -1,0 +1,56 @@
+  0.245 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 28.648 lap_planner   [premapped] SQP 재계획: 진입 횡오차 +0.11 m, 방향 오차 +19.4°
+ 39.466 lap_planner   [premapped] SQP 재계획: 진입 횡오차 +0.09 m, 방향 오차 +18.3°
+ 51.022 lap_planner   [premapped] SQP 재계획: 진입 횡오차 +0.22 m, 방향 오차 +25.8°
+ 53.016 lap_planner   [premapped] SQP 실패 (곡률 초과 7)
+ 53.518 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 54.015 lap_planner   [premapped] SQP 재계획: 진입 횡오차 -0.23 m, 방향 오차 -11.1°
+ 54.336 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 54.517 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 54.674 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 54.845 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.024 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.025 lap_planner   [premapped] → DISPARITY: 0.62 m 앞 장애물 앞에서 정지했는데 회피 경로 없음 → Disparity
+ 55.145 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.494 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.760 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.878 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 55.985 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 56.369 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 56.576 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 56.789 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 57.110 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 57.334 lap_planner   [premapped] SQP 실패 (곡률 초과 5, 통로 폭 부족 1)
+ 57.436 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 2, 통로 폭 부족 1)
+ 57.611 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 통로 폭 부족 1)
+ 57.816 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 통로 폭 부족 1)
+ 57.986 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 통로 폭 부족 1)
+ 58.114 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 통로 폭 부족 1)
+ 58.262 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 통로 폭 부족 1)
+ 58.316 lap_planner   [premapped] SQP 실패 (곡률 초과 3, 차체-장애물 여유 부족 2, 통로 폭 부족 1)
+ 58.738 lap_planner   [premapped] SQP 실패 (차체-장애물 여유 부족 5, 곡률 초과 5)
+ 65.690 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 67.291 lap_planner   [premapped] SQP 실패 (현재 자세가 진입 통로 밖)
+ 67.676 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 70.810 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 70.905 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 71.530 lap_planner   [premapped] STOP (오도메트리 수신 없음 또는 오래됨) | 최근 최대: 주기 처리 76 ms, 스캔 나이 0.90 s, 위치 추정 나이 0.21 s
+ 80.774 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 82.700 lap_planner   [premapped] SQP 재계획: 진입 횡오차 +0.11 m, 방향 오차 +16.5°
+ 82.872 lap_planner   [premapped] SQP 재계획: 진입 횡오차 +0.11 m, 방향 오차 +15.8°
+ 83.308 lap_planner   [premapped] → STOP: 스캔 TF 변환 실패
+ 84.068 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 84.553 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 85.034 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 85.169 lap_planner   [premapped] → DISPARITY: 0.71 m 앞 장애물 앞에서 정지했는데 회피 경로 없음 → Disparity
+ 85.491 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 85.635 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 85.821 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 86.049 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 86.295 lap_planner   [premapped] SQP 실패 (곡률 초과 10)
+ 86.313 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 86.387 lap_planner   [premapped] SQP 실패 (통로 폭 부족 2)
+ 87.272 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 87.732 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨
+ 87.811 lap_planner   [premapped] STOP (오도메트리 수신 없음 또는 오래됨) | 최근 최대: 주기 처리 184 ms, 스캔 나이 0.51 s, 위치 추정 나이 0.20 s
+ 88.397 lap_planner   [premapped] → STOP: 오도메트리 수신 없음 또는 오래됨

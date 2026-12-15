@@ -1,0 +1,10 @@
+premapped_20261216_023103_0
+/scan interval p50/p95/max ms [49.9 54.9 60. ] age p50/p95/max ms [50.9 52.8 57.9] false -
+/track_slam/localization_ok interval p50/p95/max ms [143.5 155.4 180.6] age p50/p95/max ms headerless false 0
+/odom interval p50/p95/max ms [ 20.   25.  100.7] age p50/p95/max ms [ 1.   3.  13.5] false -
+/tf interval p50/p95/max ms [20.  22.1 36.6] age p50/p95/max ms [ 0.5  1.9 17.4] false -
+premapped_20261216_023243_0
+/tf interval p50/p95/max ms [20.  22.  73.4] age p50/p95/max ms [ 0.5  1.8 53.8] false -
+/scan interval p50/p95/max ms [49.9 54.9 60.4] age p50/p95/max ms [50.9 52.9 62.4] false -
+/odom interval p50/p95/max ms [20.  25.1 78.4] age p50/p95/max ms [ 1.1  3.3 55.3] false -
+/track_slam/localization_ok interval p50/p95/max ms [143.6 155.8 169. ] age p50/p95/max ms headerless false 0

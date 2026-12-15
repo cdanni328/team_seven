@@ -1,0 +1,75 @@
+[lane_perception_node-1] [ERROR] [1797358984.005779822] [lane_perception]: YOLO 모델 파일이 없음: /home/jump328/lane_yolo/lane_v2_fp16.engine
+[lane_perception_node-1]     raise FileNotFoundError(f'YOLO 모델 파일이 없음: {model}')
+[lane_perception_node-1] FileNotFoundError: YOLO 모델 파일이 없음: /home/jump328/lane_yolo/lane_v2_fp16.engine
+[course_sim_node-7] [INFO] [1797358988.808578370] [course_sim]: [sim 5s] 위치 (1.77, -0.13) 1.28 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797358991.474516998] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358991.488225126] [lap_planner]: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797358993.818341463] [course_sim]: [sim 10s] 위치 (5.29, 0.08) 1.60 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797358994.425425366] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 22 ms, 스캔 나이 0.09 s, 위치 추정 나이 0.18 s
+[lap_planner_node-6] [INFO] [1797358994.600961561] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358994.608430056] [lap_planner]: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358998.099642036] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797358998.254680858] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797358998.324630044] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797358998.383865690] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358998.528641995] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797358998.626776346] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358998.649114107] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[course_sim_node-7] [INFO] [1797358998.814873487] [course_sim]: [sim 15s] 위치 (5.31, 4.09) 1.13 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797358999.314728337] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797358999.502092439] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 22 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.17 s
+[lap_planner_node-6] [INFO] [1797358999.523709958] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 곡률 초과 2, 차체-장애물 여유 부족 3)
+[lap_planner_node-6] [INFO] [1797359000.225845431] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359000.396427021] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 곡률 초과 4, 차체-장애물 여유 부족 1)
+[lap_planner_node-6] [INFO] [1797359000.471437179] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359000.471898208] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359000.547404524] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359000.622202392] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359000.672923583] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359000.673414031] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359000.746898295] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359000.747410126] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359003.814160174] [course_sim]: [sim 20s] 위치 (2.90, 6.11) 1.59 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359004.572942843] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 18 ms, 스캔 나이 0.09 s, 위치 추정 나이 0.16 s
+[course_sim_node-7] [INFO] [1797359008.832955106] [course_sim]: [sim 25s] 위치 (-1.51, 5.06) 1.91 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359009.653580255] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 7 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.16 s
+[course_sim_node-7] [INFO] [1797359013.822847259] [course_sim]: [sim 30s] 위치 (-0.23, -0.11) 1.99 m/s, 출처 map, 바퀴 0, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359014.748307843] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 7 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.23 s
+[lap_planner_node-6] [INFO] [1797359017.849710199] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359017.866018918] [lap_planner]: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359018.830871536] [course_sim]: [sim 35s] 위치 (4.79, -0.61) 1.61 m/s, 출처 map, 바퀴 1, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359019.821660046] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 25 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.17 s
+[lap_planner_node-6] [INFO] [1797359020.725252502] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359020.737555572] [lap_planner]: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359023.329921942] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359023.396964503] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797359023.783720070] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359023.820551408] [course_sim]: [sim 40s] 위치 (5.36, 3.76) 1.59 m/s, 출처 approach, 바퀴 1, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359023.820904390] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797359024.085856381] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359024.128897664] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 1, 차체-장애물 여유 부족 5)
+[lap_planner_node-6] [INFO] [1797359024.881821801] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 20 ms, 스캔 나이 0.09 s, 위치 추정 나이 0.17 s
+[lap_planner_node-6] [INFO] [1797359025.778035540] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359025.853420290] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359025.921883671] [lap_planner]: [premapped] SQP 실패 (통로 폭 부족 2)
+[lap_planner_node-6] [INFO] [1797359025.947716776] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359028.822243941] [course_sim]: [sim 45s] 위치 (2.22, 6.19) 1.66 m/s, 출처 map, 바퀴 1, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359029.936740095] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 15 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.19 s
+[course_sim_node-7] [INFO] [1797359033.813835542] [course_sim]: [sim 50s] 위치 (-1.56, 4.42) 2.03 m/s, 출처 map, 바퀴 1, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359034.996705384] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 8 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.22 s
+[course_sim_node-7] [INFO] [1797359038.812680595] [course_sim]: [sim 55s] 위치 (0.13, -0.11) 2.05 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359040.072471527] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 7 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.18 s
+[lap_planner_node-6] [INFO] [1797359042.352589921] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359042.359915036] [lap_planner]: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359043.825672522] [course_sim]: [sim 60s] 위치 (4.89, -0.50) 1.61 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359045.205458185] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 13 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.16 s
+[lap_planner_node-6] [INFO] [1797359045.504782202] [lap_planner]: [premapped] → MAP: SQP 회피 경로 적용
+[lap_planner_node-6] [INFO] [1797359045.522434221] [lap_planner]: SQP 회피 경로 적용
+[course_sim_node-7] [INFO] [1797359048.810099771] [course_sim]: [sim 65s] 위치 (5.40, 3.29) 1.60 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359049.282162997] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 31 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.18 s
+[course_sim_node-7] [INFO] [1797359053.814747864] [course_sim]: [sim 70s] 위치 (2.91, 6.11) 1.60 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359054.352020982] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 20 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.16 s
+[course_sim_node-7] [INFO] [1797359058.822377159] [course_sim]: [sim 75s] 위치 (-1.47, 5.20) 1.88 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359059.421461912] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 8 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.18 s
+[course_sim_node-7] [INFO] [1797359063.817482254] [course_sim]: [sim 80s] 위치 (-1.11, 0.14) 1.86 m/s, 출처 map, 바퀴 2, 충돌 0, 차선 이탈 0
+[lap_planner_node-6] [INFO] [1797359064.448167963] [lap_planner]: [premapped] MAP (SQP 회피 경로 적용) | 최근 최대: 주기 처리 7 ms, 스캔 나이 0.12 s, 위치 추정 나이 0.18 s
