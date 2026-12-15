@@ -561,7 +561,7 @@ class LapPlanner(Node):
             dx, dy, ang = correction
             c, s = math.cos(ang), math.sin(ang)
             scan = self.scan_xy @ np.array([[c, s], [-s, c]]) + (dx, dy)
-            follow, status = av.update(now, (x, y), scan)
+            follow, status = av.update(now, (x, y), scan, yaw=yaw)
             station, lateral, path_yaw = av.station((x, y))
             heading = wrap_angle(yaw - path_yaw)
         if av.failure_note:

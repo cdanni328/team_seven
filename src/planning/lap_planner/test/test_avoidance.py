@@ -2,10 +2,11 @@ import numpy as np
 import pytest
 from scipy.spatial import cKDTree
 
-from lap_planner.avoidance import LocalAvoidance
+from lap_planner.avoidance import LocalAvoidance, body_points, segment_points
 from lap_planner.build import BuildParams
 from lap_planner.corridor import GridMap
-from lap_planner.tracker import PathTracker
+from lap_planner.speed import curvature_closed
+from lap_planner.tracker import PathTracker, wrap_angle
 
 
 def test_sqp_detour_rejoins_and_rejects_blocked_corridor():
@@ -54,6 +55,66 @@ def _circle_planner(width=1., speed=1.5, **avoidance):
 
 def _box(center):
     return center + np.array([[u, v] for u in np.linspace(-0.10, 0.10, 8) for v in (-0.10, 0.10)])
+
+
+@pytest.mark.parametrize(('start', 'error', 'angle'), [
+    (0., 0., 12.),            # 정확히 폐곡선 첫 점
+    (-0.045, -0.22, 17.),     # 출발선 직전, 글로벌 경로에서 벗어난 상태
+    (6.23, 0.14, -10.),       # 방향이 ±π 경계 근처
+])
+def test_detour_starts_at_measured_rear_axle_and_heading(start, error, angle):
+    base, planner = _circle_planner(body=(0.08, 0.40), opt_timeout=0.5)
+    try:
+        xy = base.point_at(start) * (1 - error / 4.)
+        yaw = np.pi / 2 + start / 4 + np.radians(angle)
+        scan = _box(base.point_at(start + 3.))
+        _, status = planner.update(0., xy, scan, yaw=yaw)
+        assert status == 'blocked'
+        assert planner.future.result() is not None, planner.last_failure
+        path, status = planner.update(0.15, xy, scan, yaw=yaw - 2 * np.pi)
+        assert status == 'detour', planner.failure_note
+        _, lateral, heading = path.project(xy, path.nearest(xy))
+        assert abs(lateral) < 1e-7
+        assert abs(wrap_angle(heading - yaw)) < 1e-7
+        assert max(abs(curvature_closed(path.P))) <= planner.curvature_limit
+        assert np.min(cKDTree(scan).query(segment_points(path.P, np.arange(path.N)))[0]) >= planner.clearance
+        outside = ((base.s - start) % base.L > 6.) & ((base.s - start) % base.L < base.L - 3.)
+        np.testing.assert_allclose(path.P[outside], base.P[outside])
+    finally:
+        planner.close()
+
+
+def test_delayed_result_replans_with_updated_heading_before_handover():
+    base, planner = _circle_planner(opt_timeout=0.5)
+    try:
+        xy, yaw = base.P[0], np.pi / 2
+        scan = _box(base.point_at(3.))
+        planner.update(0., xy, scan, yaw=yaw)
+        pending = planner.future
+        assert pending.result() is not None
+        new_yaw = yaw + np.radians(23.)
+        follow, status = planner.update(0.7, xy, scan, yaw=new_yaw)
+        assert status == 'blocked' and follow is base and planner.detour is None
+        assert '방향 오차' in planner.failure_note
+        assert planner.future is not None and planner.future is not pending
+        assert planner.future.result() is not None, planner.last_failure
+        follow, status = planner.update(0.8, xy, scan, yaw=new_yaw)
+        assert status == 'detour'
+        assert abs(wrap_angle(follow.project(xy, follow.nearest(xy))[2] - new_yaw)) < 1e-7
+    finally:
+        planner.close()
+
+
+def test_infeasible_entry_does_not_snap_to_reference():
+    base, planner = _circle_planner()
+    try:
+        scan = _box(base.point_at(3.))
+        d, idx = planner.tree.query(scan)
+        for pose in ((4., 0., -np.pi / 2), (4.95, 0., np.pi / 2)):
+            assert planner.plan(0., scan, idx, base.s[idx], d < 0.25, pose) is None
+            assert '진입' in planner.last_failure
+    finally:
+        planner.close()
 
 
 @pytest.mark.parametrize(('speed', 'detour_speed'), [(1.5, 1.2), (2.5, 2.0)])
@@ -170,6 +231,71 @@ def test_premapped_margins_pass_box_centred_in_narrowest_track():
             planner.close()
     assert results['default'] is None
     assert results['premapped'] is not None
+
+
+@pytest.mark.parametrize(('left', 'right', 'box_y', 'center'), [
+    (0.70, 1.00, -0.10, -0.60),  # 오른쪽 80 cm, 왼쪽 70 cm. 왼쪽이 덜 꺾이지만 오른쪽이 넓다.
+    (1.00, 0.70, 0.10, 0.60),
+    (1.00, 1.00, 0.00, 0.55),    # 좌우가 같으면 어느 쪽이든 중앙을 지난다.
+])
+def test_detour_targets_middle_of_wider_gap(left, right, box_y, center):
+    res = 0.025
+    y = -2 + (np.arange(160) + 0.5) * res
+    walls = np.repeat(((y > left) | (y < -right))[:, None], 640, axis=1)
+    grid = GridMap(walls * 100, res, -4., -2., inflate_cells=0)
+    x = np.arange(-3., 11., 0.10)
+    route = np.vstack((np.column_stack((x, np.zeros_like(x))),
+                       np.column_stack((x[::-1], np.full_like(x, 6.)))))
+    base = PathTracker(route, np.full(len(route), 2.5))
+    planner = LocalAvoidance(base, grid, BuildParams(max_steer=0.41), obstacle_margin=0.10,
+                             wall_margin=0.05, cell_pad=0.02, obstacle_depth=0.30,
+                             rejoin_distance=2.5, body=(0.08, 0.40), opt_timeout=0.5)
+    try:
+        points = np.array([[3.2, d] for d in np.linspace(box_y - 0.1, box_y + 0.1, 20)])
+        distance, idx = planner.tree.query(points)
+        result = planner.plan(3., points, idx, (base.s[idx] - 3.) % base.L, distance < 0.25)
+        assert result is not None, planner.last_failure
+        path = result[0]
+        beside = (route[:, 1] == 0.) & (route[:, 0] >= 3.19) & (route[:, 0] <= 3.51)
+        offsets = path[beside, 1]
+        if left == right:
+            center = np.copysign(center, offsets[0])
+        np.testing.assert_allclose(offsets, center, atol=0.05)
+        np.testing.assert_allclose(path[base.s > 10.], route[base.s > 10.])
+    finally:
+        planner.close()
+
+
+def test_close_box_allows_a_detour_without_reducing_clearance():
+    resolution = 0.05
+    x, y = np.meshgrid(-6 + (np.arange(240) + 0.5) * resolution,
+                       -6 + (np.arange(240) + 0.5) * resolution)
+    walls = (abs(np.hypot(x, y) - 4.) > 0.55) * 100
+    grid = GridMap(walls, resolution, -6., -6., inflate_cells=0)
+    angles = np.linspace(0, 2 * np.pi, 252, endpoint=False)
+    route = np.column_stack((4 * np.cos(angles), 4 * np.sin(angles)))
+    base = PathTracker(route, np.full(len(route), 1.5))
+    planner = LocalAvoidance(base, grid, BuildParams(), obstacle_margin=0.10, wall_margin=0.05,
+                             cell_pad=0.02, obstacle_depth=0.30, rejoin_distance=2.5, body=(0.08, 0.40))
+    try:
+        tangent = base.point_at(1.6) - base.point_at(1.4)
+        tangent /= np.linalg.norm(tangent)
+        normal = np.array([-tangent[1], tangent[0]])
+        points = np.array([base.point_at(1.5) + u * tangent + v * normal
+                           for u in (-0.14, 0.14) for v in np.linspace(-0.01, 0.19, 9)])
+        distance, indices = planner.tree.query(points)
+        result = planner.plan(0., points, indices, base.s[indices], distance < 0.25)
+        assert result is not None, planner.last_failure
+        path, _, _, _ = result
+        segments = np.arange(len(path))
+        assert max(abs(curvature_closed(path))) <= planner.curvature_limit
+        assert min(grid.clearance(segment_points(path, segments))) >= 0.20
+        assert min(cKDTree(points).query(segment_points(path, segments))[0]) >= 0.25
+        footprint = body_points(path, segments, 0.08, 0.40, 0.15)
+        assert min(grid.clearance(footprint)) >= 0.05
+        assert min(cKDTree(points).query(footprint)[0]) >= 0.10
+    finally:
+        planner.close()
 
 
 def test_zigzag_boxes_are_passed_on_different_sides():
