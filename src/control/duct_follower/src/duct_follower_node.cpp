@@ -89,6 +89,7 @@ public:
     limit_pub_ = create_publisher<std_msgs::msg::Float32>("/control/speed_limit", 10);
     // 고른 틈으로 실제로 지나갈 수 있는지 (premapped에서 정지 후 Disparity 전진·후진 판단)
     passable_pub_ = create_publisher<std_msgs::msg::Bool>("/duct/passable", 10);
+    gap_preview_ = create_publisher<AckermannDriveStamped>("/duct/gap_preview", 5);
     marker_pub_ = create_publisher<Marker>("/duct/target", 10);
 
     param_cb_ = add_on_set_parameters_callback(
@@ -202,11 +203,13 @@ private:
     duct_follower::Command cmd;
     double raw_limit = 0.0;
     bool passable = false;
+    AckermannDriveStamped preview;
+    const auto & guide = fused_sub_ ? fused_ : scan_;
+    if (guide) {preview.header = guide->header;}
     if (scan_ready(scan_, t)) {
       const auto ranges = corrected_scan(*scan_, motion);
       raw_limit = duct_follower::obstacle_speed_limit(
         ranges, scan_->angle_min, scan_->angle_increment, p_);
-      const auto & guide = fused_sub_ ? fused_ : scan_;
       if (raw_limit > 0.0 && scan_ready(guide, t) &&
         guide->header.frame_id == scan_->header.frame_id)
       {
@@ -227,6 +230,15 @@ private:
           passable = std::isfinite(steer);
           if (passable) {
             cmd.steering = steer;
+            if (gap_preview_->get_subscription_count() > 0) {
+              auto preview_params = p_;
+              preview_params.pass_check_dist = std::max(1.6, p_.pass_check_dist);
+              if (duct_follower::arc_clear(guide_ranges, guide->angle_min, guide->angle_increment,
+                  steer, preview_params, p_.car_half_w + 0.04)) {
+                preview.drive.steering_angle = steer;
+                preview.drive.speed = std::min(cmd.speed, raw_limit);
+              }
+            }
           }
         }
       }
@@ -237,6 +249,7 @@ private:
     std_msgs::msg::Bool pass;
     pass.data = passable;
     passable_pub_->publish(pass);
+    if (gap_preview_->get_subscription_count() > 0) {gap_preview_->publish(preview);}
     publish(cmd, raw_limit);
 
     calc_ms_.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
@@ -299,6 +312,7 @@ private:
   rclcpp::Publisher<AckermannDriveStamped>::SharedPtr pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr lane_ok_pub_;
   rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr limit_pub_;
+  rclcpp::Publisher<AckermannDriveStamped>::SharedPtr gap_preview_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr passable_pub_;
   rclcpp::Publisher<Marker>::SharedPtr marker_pub_;
   rclcpp::TimerBase::SharedPtr timer_;

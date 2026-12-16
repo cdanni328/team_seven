@@ -7,17 +7,20 @@
       /repeat/drive, /repeat/active
 mode_manager가 최종 /drive를 발행한다.
 """
+from collections import deque
 import datetime
 import json
 import math
 import os
 import threading
 import time
+import zipfile
+import yaml
 
 import numpy as np
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
@@ -25,6 +28,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Header, Int32, String
+from visualization_msgs.msg import Marker, MarkerArray
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from lap_planner.avoidance import LocalAvoidance
@@ -71,6 +75,7 @@ class LapPlanner(Node):
         f = lambda n, v: float(dp(n, float(v)).value)  # noqa: E731
         self.enable_repeat = bool(dp('enable_repeat', False).value)
         self.course_mode = str(dp('course_mode', 'online').value)
+        self.scan_range = float(dp('planner_scan_range', 4.0).value)
         # false면 1바퀴를 돌아도 경로를 자동으로 만들지 않는다 (연속 매핑: 지도만 저장하고 build_course로 만든다)
         self.auto_build = bool(dp('auto_build', True).value)
         self.save_lock = threading.Lock()     # 자동·요청 저장이 겹쳐도 한 번에 하나씩 (늦게 끝난 옛 지도가 덮어쓰지 않게)
@@ -104,7 +109,11 @@ class LapPlanner(Node):
             self.odom_frame = str(dp('odom_frame', 'odom').value)
             self.odom_max_age = f('odom_max_age', 0.2)
             self.odom_sample = None
-            self.pending_scan = None
+            self.duct_line = None
+            self.gap_count = 0
+            self.gap_stamp = None
+            self.gap_steer = 0.0
+            self.pending_scans = deque(maxlen=16)
             self.scan_received_stamp = None
             self.odom_fallback = OdomFallback(
                 f('odom_fallback_time', 1.0), f('odom_fallback_distance', 0.8),
@@ -125,7 +134,9 @@ class LapPlanner(Node):
             block_margin = f('detour_block_margin', -1.0)   # 음수 = 추종기 obstacle_margin
             body_front = f('detour_body_front', -1.0)       # 음수 = 차체 모서리 검사 안 함
             speed_ratio = f('detour_speed_ratio', 0.0)      # 0이면 기존 detour_speed [m/s] 사용
-            self.avoid_args = dict(accept_lateral=f('detour_accept_lateral', 0.20),
+            self.avoid_args = dict(corner_extension=f('detour_corner_extension', 0.0),
+                                   lookahead=f('detour_lookahead', 3.5),
+                                   accept_lateral=f('detour_accept_lateral', 0.20),
                                    curvature_ratio=f('detour_curvature_ratio', 1.0),
                                    detour_speed=f('detour_speed', 1.0), detour_l1=f('detour_l1', 0.3),
                                    detour_speed_ratio=speed_ratio or None,
@@ -167,6 +178,8 @@ class LapPlanner(Node):
         self.scan_stamp = None
         self.pose_reset_stamp = None
         self.reanchor_recorder = False
+        self.pub_observed = self.create_publisher(MarkerArray, '/lap_planner/observed_obstacles', 1)
+        self.last_observed_display = -math.inf
         self.avoidance = None
         self.selected_tracker = None
         self.avoidance_waiting = False
@@ -214,6 +227,19 @@ class LapPlanner(Node):
                 if not self.enable_repeat:
                     raise ValueError('저장 코스 주행에는 MAP 제어기가 필요합니다')
                 course, path, speeds = load_course(self.course_file, self.map_frame)
+                if dp('early_duct_handoff', False).value:
+                    # The measured A-D line joins the duct mouths. B is on the tape side.
+                    with zipfile.ZipFile(os.path.expanduser(self.course_file)) as archive:
+                        meta = yaml.safe_load(archive.read('meta.yaml')) if 'meta.yaml' in archive.namelist() else {}
+                    points = (meta or {}).get('tape_survey', {}).get('points_map_m', {})
+                    if all(name in points for name in ('A', 'B', 'D')):
+                        a, b, end = (np.asarray(points[name], dtype=float) for name in ('A', 'B', 'D'))
+                        edge = end - a
+                        normal = np.array([-edge[1], edge[0]])
+                        if np.linalg.norm(normal) > 0 and np.dot(b-a, normal) != 0:
+                            normal *= np.sign(np.dot(b-a, normal)) / np.linalg.norm(normal)
+                            self.duct_line = a, normal
+                            self.create_subscription(AckermannDriveStamped, '/duct/gap_preview', self.on_gap_preview, 5)
                 grid = GridMap.from_msg(course.grid)
                 self.install_tracker(path, np.minimum(speeds, self.bp.v_cap), grid)
                 avoid_grid = (grid if self.detour_map_inflate == 1 else
@@ -331,10 +357,31 @@ class LapPlanner(Node):
         self.localization_ok = msg.data
         self.localization_stamp = self.get_clock().now()
 
+    def display_observed(self, now, av):
+        if now - self.last_observed_display < 0.1 or not self.pub_observed.get_subscription_count():
+            return
+        self.last_observed_display = now
+        markers = MarkerArray()
+        for ns, points, size, green, z in (
+                ('observed', av.observed_points, 0.07, 0.63, 0.13),
+                ('blocking', av.blocking_points, 0.10, 0.05, 0.22)):
+            marker = Marker(ns=ns, type=Marker.POINTS)
+            marker.header.frame_id = self.map_frame
+            marker.header.stamp = self.scan_stamp.to_msg()
+            marker.pose.orientation.w = 1.
+            marker.scale.x = marker.scale.y = size
+            marker.color.r, marker.color.g, marker.color.a = 1., green, 1.
+            marker.lifetime.nanosec = 350000000
+            marker.action = Marker.ADD if len(points) else Marker.DELETE
+            marker.points = [Point(x=float(x), y=float(y), z=z) for x, y in points]
+            markers.markers.append(marker)
+        self.pub_observed.publish(markers)
+
     def on_pose_reset(self, msg):
         self.pose_reset_stamp = Time.from_msg(msg.stamp)
         self.odom_fallback.reset()
-        self.pending_scan = None
+        self.gap_count, self.gap_stamp = 0, None
+        self.pending_scans.clear()
         self.scan_received_stamp = None
         self.reanchor_recorder = self.recorder.started
         self.localization_ok = False
@@ -349,6 +396,31 @@ class LapPlanner(Node):
         self.publish_active(False)
         self.pub_path.publish(make_path(self.tracker.P, self.map_frame, self.get_clock().now().to_msg()))
 
+    def on_gap_preview(self, msg):
+        stamp = Time.from_msg(msg.header.stamp)
+        if self.gap_stamp is not None and stamp < self.gap_stamp:
+            return
+        steer = msg.drive.steering_angle
+        if not math.isfinite(steer) or not msg.drive.speed > 0.0:
+            self.gap_count = 0
+        elif self.gap_stamp is None or stamp > self.gap_stamp:
+            dt = self.age_since(stamp, self.gap_stamp)
+            stable = dt <= 0.12 and abs(steer - self.gap_steer) <= 0.15
+            self.gap_count = self.gap_count + 1 if stable else 1
+            self.gap_steer = steer
+        self.gap_stamp = stamp
+
+    def duct_approach(self, station, xy, obstacle_end):
+        if self.duct_line is None or obstacle_end is None:
+            return False
+        start, normal = self.duct_line
+        # Keep the vehicle, obstacle and rejoin margin on the duct side of the survey.
+        span = (obstacle_end - station) % self.tracker.L
+        if span > self.tracker.L / 2 or np.dot(xy - start, normal) >= -0.45:
+            return False
+        return all(np.dot(self.tracker.point_at(station + ds) - start, normal) < -0.45
+                   for ds in np.arange(0., span + 0.7, 0.2))
+
     def on_scan(self, msg):
         if self.fsm.state != REPEAT:
             self.scan_xy = None
@@ -359,7 +431,7 @@ class LapPlanner(Node):
         if self.course_mode == 'saved':
             if self.scan_received_stamp is None or stamp > self.scan_received_stamp:
                 self.scan_received_stamp = stamp
-                self.pending_scan = msg
+                self.pending_scans.append((stamp, msg))
             return
         try:
             self.scan_xy = self.project_scan(msg, self.map_frame, Time())
@@ -369,24 +441,29 @@ class LapPlanner(Node):
         self.scan_stamp = stamp
 
     def update_saved_scan(self, now_ros):
-        if self.pending_scan is None:
+        # Keep newer scans for the next tick when their stamped TF is still in flight.
+        scans = self.pending_scans
+        while scans and self.age_since(now_ros, scans[0][0]) >= self.scan_max_age:
+            scans.popleft()
+        for stamp, msg in reversed(scans):
+            if stamp > now_ros:
+                continue
+            try:
+                xy = self.project_scan(msg, self.odom_frame, stamp)
+            except TransformException:
+                continue
+            self.scan_xy, self.scan_stamp = xy, stamp
+            break
+        else:
             return
-        stamp = self.scan_received_stamp
-        if not 0 <= (now_ros - stamp).nanoseconds * 1e-9 < self.scan_max_age:
-            return
-        try:
-            # TF가 스캔보다 늦게 도착할 수 있어서 다음 제어 주기에 다시 시도한다.
-            self.scan_xy = self.project_scan(self.pending_scan, self.odom_frame, stamp)
-        except TransformException:
-            return
-        self.scan_stamp = stamp
-        self.pending_scan = None
+        while scans and scans[0][0] <= stamp:
+            scans.popleft()
 
     def project_scan(self, msg, frame, stamp):
         tf = self.tf_buffer.lookup_transform(frame, msg.header.frame_id, stamp)
         r = np.asarray(msg.ranges, dtype=float)
         a = msg.angle_min + np.arange(len(r)) * msg.angle_increment
-        ok = np.isfinite(r) & (r > max(msg.range_min, 0.01)) & (r < min(msg.range_max, 4.0))
+        ok = np.isfinite(r) & (r > max(msg.range_min, 0.01)) & (r < min(msg.range_max, self.scan_range))
         lx, ly = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok])
         q, t = tf.transform.rotation, tf.transform.translation
         # LiDAR가 뒤집혀 있으면(roll π) y가 반대: 3D 회전으로 정확히 변환
@@ -562,16 +639,21 @@ class LapPlanner(Node):
             c, s = math.cos(ang), math.sin(ang)
             scan = self.scan_xy @ np.array([[c, s], [-s, c]]) + (dx, dy)
             follow, status = av.update(now, (x, y), scan, yaw=yaw)
+            self.display_observed(now, av)
             station, lateral, path_yaw = av.station((x, y))
             heading = wrap_angle(yaw - path_yaw)
         if av.failure_note:
             self.get_logger().info(f'[premapped] {av.failure_note}')
             av.failure_note = None
         stuck_end = ((av.entry_s + av.exit_distance) if av.detour is not None else station + 0.3) % self.tracker.L
+        duct = (ready and not using_odom and status == 'blocked' and
+                self.duct_approach(station, (x, y), av.obstacle_end_s))
+        early_gap = (duct and av.block_distance is not None and 0 < av.block_distance <= 1.6
+                     and self.gap_count >= 3 and 0 <= self.age_since(now_ros, self.gap_stamp) <= 0.15)
         state, cap, changed = sup.step(now, ready, status, av.block_distance, av.obstacle_end_s, self.speed,
                                        station, lateral, heading, self.tracker.L, why,
                                        can_move=self.control_source != 'joy_hold', stuck_end_s=stuck_end,
-                                       allow_disparity=not using_odom)
+                                       allow_disparity=not using_odom, early_gap=early_gap)
         if changed:
             self.get_logger().info(f'[premapped] → {state}: {changed}')
             if state != DISPARITY and self.selected_tracker is not None:
@@ -580,7 +662,7 @@ class LapPlanner(Node):
                 # 이 회피 경로로 진행하지 못해 넘겼으므로 버린다. MAP 복귀는 (후진하며) 새로 만든 경로로만 한다.
                 # 버리지 않으면 같은 경로가 '멈춘 상태에서 SQP 경로 있음'으로 곧바로 MAP을 다시 불러 1초마다 반복했다.
                 self.avoidance.reset()
-        self.pub_request.publish(String(data=REQUEST[state]))
+        self.pub_request.publish(String(data='approach_gap' if state == APPROACH and duct else REQUEST[state]))
         if state not in (MAP, APPROACH):
             self.publish_active(False)
             return

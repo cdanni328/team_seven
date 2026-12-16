@@ -82,7 +82,6 @@ class Sim(Node):
         self.lidar_noise = float(dp('lidar_noise', 0.01).value)
         self.start_s = float(dp('start_s', 0.0).value) % self.track.L
         self.waiting_for_pose = bool(dp('wait_for_pose', False).value)
-        self.pose_locked = False
 
         self.base_grid, self.gx0, self.gy0, self.gres = self.track.occupancy()
         self.grid = self.base_grid.copy()
@@ -137,6 +136,8 @@ class Sim(Node):
 
         self.create_subscription(PoseWithCovarianceStamped, '/sim/initialpose', self.on_initial_pose, 10)
         self.create_subscription(PointStamped, '/sim/add_obstacle', self.on_add_obstacle, 10)
+        self.create_subscription(PointStamped, '/sim/edit_obstacle', self.on_edit_obstacle, 10)
+        self.pose_hint = self.create_publisher(PoseWithCovarianceStamped, '/initialpose', 10)
         self.create_service(Trigger, '/sim/clear_obstacles', self.on_clear_obstacles)
         command_topic = '/teleop' if dp('profile', 'repeat').value == 'mapping' else '/drive'
         self.create_subscription(AckermannDriveStamped, command_topic, self.on_drive, 10)
@@ -238,6 +239,26 @@ class Sim(Node):
             f'박스 추가 ({x:.2f}, {y:.2f}) m, {self.obstacle_length:.2f} x {self.obstacle_width:.2f} m, '
             f'긴 변 방향 {math.degrees(self.added_boxes[-1][2]):.0f}°')
 
+    def on_edit_obstacle(self, msg):
+        if msg.header.frame_id != 'world':
+            return
+        # Pick the newest box when two rotated footprints overlap.
+        for i in reversed(range(len(self.added_boxes))):
+            x, y, yaw = self.added_boxes[i]
+            dx, dy = msg.point.x - x, msg.point.y - y
+            cs, sn = math.cos(yaw), math.sin(yaw)
+            if (abs(cs * dx + sn * dy) <= self.obstacle_length / 2 and
+                    abs(-sn * dx + cs * dy) <= self.obstacle_width / 2):
+                remaining = self.added_boxes[:i] + self.added_boxes[i + 1:]
+                self.grid[:] = self.base_grid
+                self.added_boxes.clear()
+                for box in remaining:
+                    self.place_obstacle(*box)
+                self.publish_world()
+                self.get_logger().info(f'박스 삭제 ({x:.2f}, {y:.2f}) m')
+                return
+        self.on_add_obstacle(msg)
+
     def on_clear_obstacles(self, request, response):
         self.grid[:] = self.base_grid
         count = len(self.added_boxes)
@@ -253,9 +274,6 @@ class Sim(Node):
 
     # ------------------------------------------------------------------ 입력·물리
     def on_initial_pose(self, msg):
-        if self.pose_locked:
-            self.get_logger().warn('초기 자세가 확정되었습니다. 다시 지정하려면 시뮬레이터를 재시작하세요.')
-            return
         if msg.header.frame_id != 'world':
             self.get_logger().warn('초기 자세는 rviz_world의 world 좌표로 지정해야 합니다.')
             return
@@ -289,7 +307,15 @@ class Sim(Node):
         self.publish_world()
         # 첫 스캔 전에 선택한 자세의 odom과 TF를 발행한다.
         self.publish_odometry(0.0, 0.0)
-        self.pose_locked = True
+        self.lap_times.clear()
+        self.lap_t0 = None
+        self.dist_since_gate = 0.0
+        if self.mapped:
+            hint = PoseWithCovarianceStamped()
+            hint.header.stamp = self.get_clock().now().to_msg()
+            hint.header.frame_id = 'map'
+            hint.pose = msg.pose
+            self.pose_hint.publish(hint)
         self.waiting_for_pose = False
         self.get_logger().info(
             f'초기 자세 설정 ({x:.2f}, {y:.2f}), 방향 {math.degrees(yaw):.0f}°, 출발선 s={self.start_s:.2f} m')
@@ -299,8 +325,6 @@ class Sim(Node):
             return
         self.cmd_v = float(m.drive.speed)
         self.cmd_s = max(-self.max_steer, min(self.max_steer, float(m.drive.steering_angle)))
-        if abs(self.cmd_v) > 1e-6:
-            self.pose_locked = True
 
     def physics(self):
         if self.waiting_for_pose:

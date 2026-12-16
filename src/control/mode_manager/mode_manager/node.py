@@ -5,11 +5,13 @@
 들어올 때만 주행 명령을 내보낸다. 그 외(NEUTRAL/MANUAL/STOP, 조이스틱 없음·끊김)에는 속도 0을 보낸다.
 조이스틱이 없으면 /teleop도 없어 mux가 /drive를 통과시키므로, 이 장치가 없으면 실행하자마자 출발한다."""
 import time
+import math
 
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Float32, Header, String
 from visualization_msgs.msg import Marker
@@ -36,7 +38,7 @@ class ModeManager(Node):
         kw = {}
         for n in ['wall_dist', 'side_from_deg', 'side_to_deg', 'wall_fraction', 'wall_fraction_strong', 'hold', 'hold_to_lane',
                   'lane_trust', 'startup_wait', 'max_steer', 'steer_rate', 'accel', 'cmd_timeout', 'rate_hz',
-                  'duct_speed_limit', 'request_timeout', 'reverse_wait', 'reverse_speed', 'max_reverse',
+                  'duct_speed_limit', 'request_timeout', 'reverse_wait', 'reverse_speed', 'max_reverse', 'reverse_extra_distance',
                   'passable_confirm', 'passable_timeout', 'rear_offset', 'rear_margin', 'rear_half_width',
                   'disparity_commit', 'unpassable_time', 'min_drive_speed']:
             kw[n] = float(self.declare_parameter(n, float(getattr(d, n))).value)
@@ -58,6 +60,8 @@ class ModeManager(Node):
         self.last_armed = None
 
         self.logic = ModeLogic(self.p)
+        if self.p.reverse_extra_distance > 0:
+            self.create_subscription(Odometry, '/odom', self.on_recovery_pose, qos_profile_sensor_data)
         self.scan, self.scan_t = None, -1e9
         self.duct, self.duct_t = None, -1e9
         self.lane, self.lane_t = None, -1e9
@@ -112,6 +116,12 @@ class ModeManager(Node):
 
     def on_passable(self, msg):
         self.passable, self.passable_t = bool(msg.data), time.monotonic()
+
+    def on_recovery_pose(self, msg):
+        pose = msg.pose.pose
+        q = pose.orientation
+        heading = math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
+        self.logic.update_recovery_pose(time.monotonic(), pose.position.x, pose.position.y, heading)
 
     def on_speed_limit(self, msg):
         self.speed_limit, self.speed_limit_t = max(0.0, float(msg.data)), time.monotonic()

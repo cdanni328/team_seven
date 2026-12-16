@@ -155,3 +155,20 @@ def test_fallback_does_not_handoff_to_disparity_when_blocked():
         state, cap, _ = sup.step(now, True, 'blocked', 0.5, 2.0, 0.0, 0.5, 0.0, 0.0, L,
                                  allow_disparity=False)
         assert (state, cap) == (APPROACH, 0.0)
+
+
+def test_early_gap_handoff_requires_motion_localization_and_blocked_route():
+    sup = PremappedSupervisor()
+    step(sup, 0.)
+    step(sup, .1, 'blocked', block=1.4, end=3.1)
+    def tick(speed=1., status='blocked', **kwargs):
+        return sup.step(.2, True, status, 1.4, 3.1, speed, 1.7, 0., 0., L,
+                        early_gap=True, **kwargs)[0]
+    assert tick(can_move=False) == APPROACH
+    assert tick(allow_disparity=False) == APPROACH
+    assert tick(speed=0.) == APPROACH
+    assert tick() == DISPARITY
+    assert sup.end_s == 3.1
+    sup = PremappedSupervisor()
+    step(sup, .1, 'blocked', block=1.4, end=3.1)
+    assert tick(status='detour') == MAP

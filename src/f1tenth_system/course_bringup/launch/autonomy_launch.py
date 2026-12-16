@@ -56,7 +56,14 @@ def generate_launch_description():
 
     joy_guard = {'require_joystick': ParameterValue(LaunchConfiguration('require_joystick'), value_type=bool)}
 
+    joy_guard['reverse_extra_distance'] = ParameterValue(LaunchConfiguration('reverse_extra_distance'), value_type=float)
+
     return LaunchDescription([
+        DeclareLaunchArgument('planner_scan_range', default_value='4.0'),
+        DeclareLaunchArgument('early_duct_handoff', default_value='false'),
+        DeclareLaunchArgument('detour_corner_extension', default_value='0.0'),
+        DeclareLaunchArgument('detour_lookahead', default_value='3.5'),
+        DeclareLaunchArgument('reverse_extra_distance', default_value='0.0'),
         DeclareLaunchArgument('course_file', default_value=os.path.join(workspace_maps_dir(), 'track.zip'),
                               description='mapping 저장 / premapped 로드 코스 파일'),
         DeclareLaunchArgument('profile', default_value='safe',
@@ -85,6 +92,10 @@ def generate_launch_description():
                 launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time'),
                                   'profile_file': profile}.items()),
             node('lap_planner', 'lap_planner_node', 'lap_planner', extra={
+                'planner_scan_range': ParameterValue(LaunchConfiguration('planner_scan_range'), value_type=float),
+                'early_duct_handoff': ParameterValue(LaunchConfiguration('early_duct_handoff'), value_type=bool),
+                'detour_corner_extension': ParameterValue(LaunchConfiguration('detour_corner_extension'), value_type=float),
+                'detour_lookahead': ParameterValue(LaunchConfiguration('detour_lookahead'), value_type=float),
                 'course_file': ParameterValue(LaunchConfiguration('course_file'), value_type=str)}),
         ]),
         Node(package='rviz2', executable='rviz2', name='rviz2', output='log',

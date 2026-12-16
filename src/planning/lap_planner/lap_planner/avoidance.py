@@ -60,7 +60,7 @@ class LocalAvoidance:
                  accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
                  obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0,
                  rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15, detour_speed_ratio=None,
-                 accept_heading_deg=15.0):
+                 accept_heading_deg=15.0, corner_extension=0.0):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
@@ -89,6 +89,7 @@ class LocalAvoidance:
         self.base = base
         self.grid = grid
         self.params = params
+        self.corner_extension = corner_extension
         self.lookahead = min(lookahead, base.L / 3)
         self.leads = tuple(leads)
         self.accept_lateral = accept_lateral
@@ -154,6 +155,8 @@ class LocalAvoidance:
         # 이미 아는 벽 점 거르기는 추종기와 같은 지도(경로 생성용, 팽창 포함)로 한다. 회피용 지도는 팽창을 뺄 수 있다
         known = base.known_clearance or self.grid.clearance
         points = scan[known(scan) > base.p.obstacle_known_tol]
+        self.observed_points = points
+        self.blocking_points = points[:0]
         distance, idx = self.tree.query(points) if len(points) else (np.empty(0), np.empty(0, int))
         ahead = (base.s[idx] - station) % base.L
         hit = (distance < self.params.margin) & (ahead < self.lookahead)
@@ -187,6 +190,7 @@ class LocalAvoidance:
             return base, 'clear'
         else:
             block = float(np.min(ahead[hit]))
+        self.blocking_points = points[hit]
         self.block_distance = block
         self.obstacle_end_s = float((station + np.max(ahead[hit])) % base.L) if np.any(hit) else None
         if self.future is None and now >= self.retry_after and np.any(hit):
@@ -314,75 +318,94 @@ class LocalAvoidance:
         # differences at the joins, without building a whole-lap Hessian.
         # 폐곡선의 뒤쪽도 부드럽게 이어 주되 진입 선분 두 점은 고정해 앞 구간과 분리한다.
         back = min(2.5, base.L / 4) if entry is not None else 0.
-        span = (distance <= end + 2 * base.ds_mean) | (distance >= base.L - back - 2 * base.ds_mean)
-        window = np.flatnonzero(span)
-        window = window[np.argsort((distance[window] + base.L / 2) % base.L)]
-        region = np.flatnonzero((distance <= end + base.ds_mean) | (distance >= base.L - base.ds_mean))
-        # 장애물 옆에서만 중앙 추종을 강하게 하고 진입·복귀 구간은 기존 곡률 비용을 유지한다.
-        weights = np.full(len(base.P), 0.0001)
-        weights[sections] = 0.06
         fails = Counter()
-        starts = self._starts(float(ahead[hit].min())) if entry is None else (0.,)
-        for start in starts:
-            movable = (distance >= start) & (distance <= end - 0.23)
-            if entry is not None:
-                movable |= distance >= base.L - back
-            corridor_min = np.where(movable, self.corridor['lo'], 0.)
-            corridor_max = np.where(movable, self.corridor['hi'], 0.)
-            if entry is not None:
-                anchors, values = entry
-                if np.any(values < corridor_min[anchors]) or np.any(values > corridor_max[anchors]):
-                    self.last_failure = '현재 자세가 진입 통로 밖'
-                    return None
-                corridor_min[anchors] = corridor_max[anchors] = values
-            candidates = []
-            for sides in itertools.product((1, -1), repeat=len(groups)):
-                lo, hi = corridor_min.copy(), corridor_max.copy()
-                for side, (need_lo, need_hi) in zip(sides, groups):
-                    if side == 1:
-                        lo = np.maximum(lo, need_lo)
-                    else:
-                        hi = np.minimum(hi, need_hi)
-                if np.any(lo > hi):
-                    fails['통로 폭 부족'] += 1
-                    continue
-                # 벽과 물체에 요구하는 여유가 달라 허용 오프셋의 중점은 실제 틈의 중앙과 다르다.
-                pass_left = np.asarray(sides)[labels[first]] > 0
-                left = np.where(pass_left, self.corridor['w_left'][sections], right_edge)
-                right = np.where(pass_left, left_edge, -self.corridor['w_right'][sections])
-                center = (left + right) / 2
-                target = np.zeros(len(base.P))
-                target[sections] = np.clip(center, lo[sections], hi[sections])
-                for local in self._detour_offsets(window, lo, hi, weights, target, fails):
-                    offsets = np.zeros(len(base.P))
-                    offsets[window] = local
-                    path = base.P + offsets[:, None] * self.normals
-                    reason, clearance = self._check_path(path, offsets, region, obstacles)
-                    if reason:
-                        fails[reason] += 1
+        standard_end = end
+        extended_end = min(end + self.corner_extension, base.L * 0.45)
+        windows = [(standard_end, False)]
+        if extended_end > standard_end + base.ds_mean:
+            windows.append((extended_end, True))
+        for end, extended in windows:
+            span = (distance <= end + 2 * base.ds_mean) | (distance >= base.L - back - 2 * base.ds_mean)
+            window = np.flatnonzero(span)
+            window = window[np.argsort((distance[window] + base.L / 2) % base.L)]
+            region = np.flatnonzero((distance <= end + base.ds_mean) | (distance >= base.L - base.ds_mean))
+            # 장애물 옆에서만 중앙 추종을 강하게 하고 진입·복귀 구간은 기존 곡률 비용을 유지한다.
+            weights = np.full(len(base.P), 0.0001)
+            weights[sections] = 0.06
+            starts = self._starts(float(ahead[hit].min())) if entry is None else (0.,)
+            for start in starts:
+                movable = (distance >= start) & (distance <= end - 0.23)
+                if entry is not None:
+                    movable |= distance >= base.L - back
+                corridor_min = np.where(movable, self.corridor['lo'], 0.)
+                corridor_max = np.where(movable, self.corridor['hi'], 0.)
+                if entry is not None:
+                    anchors, values = entry
+                    if np.any(values < corridor_min[anchors]) or np.any(values > corridor_max[anchors]):
+                        self.last_failure = '현재 자세가 진입 통로 밖'
+                        return None
+                    corridor_min[anchors] = corridor_max[anchors] = values
+                candidates = []
+                for sides in itertools.product((1, -1), repeat=len(groups)):
+                    lo, hi = corridor_min.copy(), corridor_max.copy()
+                    for side, (need_lo, need_hi) in zip(sides, groups):
+                        if side == 1:
+                            lo = np.maximum(lo, need_lo)
+                        else:
+                            hi = np.minimum(hi, need_hi)
+                    if np.any(lo > hi):
+                        fails['통로 폭 부족'] += 1
                         continue
-                    error = np.mean(np.abs(offsets[sections] - center))
-                    candidates.append((clearance, error, path))
-            if candidates:
-                _, _, path = min(candidates, key=lambda c: (-c[0], c[1]))
-                ds = np.linalg.norm(np.roll(path, -1, axis=0) - path, axis=1)
-                in_detour = (distance <= end) | (distance >= base.L - base.ds_mean)
-                limits = np.where(in_detour, np.minimum(base.v, self.detour_speed), base.v)
-                speeds, _ = speed_profile(path, ds, float(base.v.max()), self.params.a_lat,
-                                          self.params.a_acc, self.params.a_dec, 0., limits=limits)
-                self.last_failure = ''
-                return path, speeds, station, end
+                    # 벽과 물체에 요구하는 여유가 달라 허용 오프셋의 중점은 실제 틈의 중앙과 다르다.
+                    pass_left = np.asarray(sides)[labels[first]] > 0
+                    left = np.where(pass_left, self.corridor['w_left'][sections], right_edge)
+                    right = np.where(pass_left, left_edge, -self.corridor['w_right'][sections])
+                    center = (left + right) / 2
+                    target = np.zeros(len(base.P))
+                    target[sections] = np.clip(center, lo[sections], hi[sections])
+                    if extended:
+                        # Carry the selected lateral target through the corner. The entry
+                        # segment remains pinned to the current position and heading.
+                        order = np.argsort(distance[sections])
+                        stations = distance[sections][order]
+                        values = target[sections][order]
+                        reach = self.corner_extension
+                        knots = np.r_[stations[0]-reach, stations[0]-.5*reach,
+                                      stations, stations[-1]+.5*reach, stations[-1]+reach]
+                        offsets_goal = np.r_[0., values[0], values, values[-1], 0.]
+                        target = np.interp(distance, knots, offsets_goal, left=0., right=0.)
+                        weights = np.where(abs(target) > 1e-6, 0.06, 0.0001)
+                    for local in self._detour_offsets(window, lo, hi, weights, target, fails, extended):
+                        offsets = np.zeros(len(base.P))
+                        offsets[window] = local
+                        path = base.P + offsets[:, None] * self.normals
+                        reason, clearance = self._check_path(path, offsets, region, obstacles)
+                        if reason:
+                            fails[reason] += 1
+                            continue
+                        error = np.mean(np.abs(offsets[sections] - center))
+                        candidates.append((clearance, error, path))
+                if candidates:
+                    _, _, path = min(candidates, key=lambda c: (-c[0], c[1]))
+                    ds = np.linalg.norm(np.roll(path, -1, axis=0) - path, axis=1)
+                    in_detour = (distance <= end) | (distance >= base.L - base.ds_mean)
+                    limits = np.where(in_detour, np.minimum(base.v, self.detour_speed), base.v)
+                    speeds, _ = speed_profile(path, ds, float(base.v.max()), self.params.a_lat,
+                                              self.params.a_acc, self.params.a_dec, 0., limits=limits)
+                    self.last_failure = ''
+                    return path, speeds, station, end
         self.last_failure = ', '.join(f'{k} {v}' for k, v in fails.items()) or '시도 없음'
         return None
 
-    def _detour_offsets(self, window, lo, hi, weights, target, fails):
+    def _detour_offsets(self, window, lo, hi, weights, target, fails, extended=False):
         """같은 통로에서 중앙 목표 해와 최소 곡률 해 사이도 검사한다.
         코너에서는 중앙을 노리면 차 앞 모서리가 바깥 벽에 더 가까워질 수 있다."""
         solutions = []
         for weight, goal in ((weights[window], target[window]), (0.0001, 0.)):
             local, info = optimize_offsets(self.base.P[window], self.normals[window], lo[window], hi[window],
                                            w_dev=weight, target=goal, maxiter=140, timeout=self.opt_timeout,
-                                           warm_start_bounds=True)
+                                           warm_start_bounds=True,
+                                           curvature_limit=self.curvature_limit * 0.995 if extended else None)
             if not info['success']:
                 reason = '최적화 시간 초과' if info['message'].startswith('시간 초과') else '최적화 실패'
                 fails[reason] += 1

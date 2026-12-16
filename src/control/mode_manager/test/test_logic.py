@@ -314,3 +314,45 @@ def test_disparity_treats_crawl_only_speed_limit_as_blocked():
     assert lg.disp_state == 'forward' and lg.source == 'duct'
     t, _ = _req(lg, t, 0.2, 'disparity', True, limit=0.1)        # 전진 중이라도 상한이 너무 낮으면 유지 시간과 관계없이 멈춤
     assert lg.source == 'stop'
+
+
+def test_reverse_measures_extra_distance_from_latest_passable_gap():
+    lg = ModeLogic(Params(use_request=True, reverse_extra_distance=0.30, reverse_wait=0.))
+    t = 0.
+
+    def tick(x, gap, scan=OPEN_SCAN, request='disparity'):
+        nonlocal t
+        t += DT
+        lg.update_recovery_pose(t, x, 0., 0.)
+        lg.step_request(t, scan, DUCT_CMD, REPEAT_CMD, 5., request, gap)
+        return lg.source
+
+    for _ in range(8):
+        tick(0., False)
+    assert tick(0., True) == 'recover'
+    for i in range(1, 21):
+        assert tick(-i * .01, True) == 'recover'
+    assert tick(-.20, False) == 'recover'
+    assert tick(-.20, True, REAR_WALL) == 'stop' and lg.speed == 0.
+    for i in range(29):
+        assert tick(-.20-i*.01, True) == 'recover'
+    assert tick(-.49, True) == 'recover'
+    assert tick(-.51, True) == 'duct'
+    lg.disp_state = 'reverse'
+    assert tick(-.51, False, request='map') == 'map'
+
+
+def test_recovery_retries_with_rear_clearance_and_fresh_odom():
+    lg = ModeLogic(Params(use_request=True, reverse_extra_distance=.30, max_reverse_cycles=1))
+    lg.reverse_count = 3
+    lg.reversed = 3.
+    t, _ = _req(lg, 0., .8, 'disparity', False, scan=REAR_WALL)
+    assert lg.disp_state == 'reverse' and lg.source == 'stop'
+    lg.update_recovery_pose(t, 0., 0., 0.)
+    t, _ = _req(lg, t, DT, 'disparity', False)
+    assert lg.source == 'recover'
+    t, _ = _req(lg, t, lg.p.cmd_timeout+.1, 'disparity', True)
+    assert lg.source == 'stop' and lg.gap_origin is None
+    lg.update_recovery_pose(t, 0., 0., 0.)
+    _req(lg, t, DT, 'disparity', True)
+    assert lg.source == 'recover'

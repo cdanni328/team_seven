@@ -20,7 +20,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, SetEnvironmentVariable
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
@@ -52,6 +52,8 @@ def generate_launch_description():
                               description='false면 자율주행 스택을 띄우지 않음 (다른 터미널에서 autonomy_launch.py)'),
         DeclareLaunchArgument('wait_for_pose', default_value='false',
                               description='true면 RViz 2D Pose Estimate로 초기 자세를 지정할 때까지 대기'),
+        DeclareLaunchArgument('early_duct_handoff', default_value=PythonExpression(
+            ["'true' if '", lc('profile'), "' == 'premapped' else 'false'"])),
         DeclareLaunchArgument('obstacles', default_value='',
                               description='시작할 때 추가할 박스 (x,y;x,y,각도 — m, 각도는 긴 변 방향 [도], 없으면 트랙 진행 방향)'),
         DeclareLaunchArgument('obstacle_length', default_value='0.28', description='추가 박스 긴 변 [m] (대회 박스 실측)'),
@@ -72,6 +74,11 @@ def generate_launch_description():
             IncludeLaunchDescription(
                 PythonLaunchDescriptionSource(os.path.join(bringup_share, 'launch', 'autonomy_launch.py')),
                 launch_arguments={'profile': lc('profile'), 'course_file': lc('course_file'), 'require_joystick': 'false',
+                                  'planner_scan_range': PythonExpression(["'5.5' if '", lc('profile'), "' == 'premapped' else '4.0'"]),
+                                  'early_duct_handoff': lc('early_duct_handoff'),
+                                  'detour_corner_extension': PythonExpression(["'1.8' if '", lc('profile'), "' == 'premapped' else '0.0'"]),
+                                  'detour_lookahead': PythonExpression(["'5.0' if '", lc('profile'), "' == 'premapped' else '3.5'"]),
+                                  'reverse_extra_distance': PythonExpression(["'0.30' if '", lc('profile'), "' == 'premapped' else '0.0'"]),
                                   'use_rviz': 'false'}.items()),
         ]),
         Node(package='course_sim', executable='course_sim_node', name='course_sim', output='screen',

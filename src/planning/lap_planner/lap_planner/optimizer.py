@@ -72,7 +72,7 @@ def unconstrained_start(ref, normals, w_dev, idx, d_base, target=0.0, bounds=Non
 
 
 def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, timeout=3.0, target=0.0,
-                     warm_start_bounds=False):
+                     warm_start_bounds=False, curvature_limit=None):
     """→ (d (N,), info dict). info['success']가 False면 결과를 쓰지 않는다(호출 측 판단)."""
     ref = np.asarray(ref, dtype=float)
     normals = np.asarray(normals, dtype=float)
@@ -105,8 +105,37 @@ def optimize_offsets(ref, normals, lo, hi, w_dev=1e-3, maxiter=200, ftol=1e-6, t
 
     bounds = (lo[idx], hi[idx]) if warm_start_bounds else None
     z0 = np.clip(unconstrained_start(ref, normals, w_dev, idx, d_base, target, bounds), lo[idx], hi[idx])
+    constraints = ()
+    if curvature_limit is not None:
+        # Open planning window has fixed padding at both ends. A curvature
+        # constraint depends only on three adjacent waypoint offsets.
+        row = np.arange(1, n - 1)
+        triplets = row[:, None] + np.array([-1, 0, 1])
+        triplets = triplets[np.any(free[triplets] | (abs(d_base[triplets]) > 1e-6), axis=1)]
+        rows = np.arange(len(triplets))
+        def curvature_data(z, derivative=False):
+            path = ref + unpack(z)[:, None] * normals
+            left, mid, right = triplets.T
+            ab, bc = path[mid] - path[left], path[right] - path[mid]
+            ac = ab + bc
+            ab2, bc2, ac2 = (np.maximum(np.sum(a*a, axis=1), 1e-12) for a in (ab, bc, ac))
+            scale = 2. / np.sqrt(ab2 * bc2 * ac2)
+            k = scale * np.cross(ab, bc)
+            if not derivative:
+                return np.r_[curvature_limit - k, curvature_limit + k]
+            jac = np.zeros((len(rows), n))
+            for col, u, v in ((left, -1, 0), (mid, 1, -1), (right, 0, 1)):
+                direction = normals[col]
+                dcross = u * np.cross(direction, bc) + v * np.cross(ab, direction)
+                dlog = np.sum(direction * (u*ab/ab2[:, None] + v*bc/bc2[:, None]
+                                           + (u+v)*ac/ac2[:, None]), axis=1)
+                jac[rows, col] = scale * dcross - k * dlog
+            return np.vstack((-jac[:, idx], jac[:, idx]))
+        if len(rows):
+            constraints = ({'type': 'ineq', 'fun': curvature_data,
+                            'jac': lambda z: curvature_data(z, derivative=True)},)
     try:
-        res = minimize(fun, z0, jac=True, method='SLSQP', bounds=list(zip(lo[idx], hi[idx])),
+        res = minimize(fun, z0, jac=True, method='SLSQP', bounds=list(zip(lo[idx], hi[idx])), constraints=constraints,
                        options={'maxiter': int(maxiter), 'ftol': float(ftol)}, callback=cb)
     except _Timeout:
         info.update(message=f'시간 초과 ({timeout:.1f} s)', time=time.monotonic() - t0)

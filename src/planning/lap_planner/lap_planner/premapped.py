@@ -114,7 +114,7 @@ class PremappedSupervisor:
 
     def step(self, now, ready, status, block_distance, obstacle_end_s, speed, station, lateral,
              heading_error, lap_length, not_ready_reason='', can_move=True, stuck_end_s=None,
-             allow_disparity=True):
+             allow_disparity=True, early_gap=False):
         """→ (상태, 속도 상한 [m/s], 상태가 바뀌었으면 이유 문자열 아니면 None).
         ready: 위치 추정·스캔이 유효한지. status: LocalAvoidance 상태 ('clear' / 'detour' / 'blocked').
         speed: 실측 속도. station/lateral/heading_error: 원래 경로 기준 진행 거리, 횡오차, 방향 차이 [rad].
@@ -159,6 +159,11 @@ class PremappedSupervisor:
                                  '→ Disparity', before)
             return self._set(MAP, 'SQP 회피 경로 적용' if status == 'detour' else '경로 앞 비어 있음',
                              before, inf=True)
+        if (early_gap and self.state == APPROACH and can_move and allow_disparity
+                and speed > p.handoff_speed and obstacle_end_s is not None):
+            self.end_s = obstacle_end_s
+            self.stopped_since = None
+            return self._set(DISPARITY, f'{block_distance:.2f} m 앞 덕트 장애물, 연속 스캔 통과 가능 → Disparity', before)
         cap = 0.0 if block_distance is not None and block_distance <= p.hold_distance else math.inf
         # 막힌 곳 바로 앞에서 멈췄으면(정면 안전 정지) handoff_time, 그 전에 멈췄으면(출발 직후 가속 전 등) stuck_time
         at_stop = block_distance is not None and block_distance <= p.near_distance

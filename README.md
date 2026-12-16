@@ -5,6 +5,21 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
 [docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
+## 12월 17일 검증 코스 시뮬레이션
+
+ROS 2 Humble 워크스페이스를 빌드한 뒤 저장소 루트에서 실행한다.
+
+```sh
+source install/setup.bash
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=87 OPENBLAS_NUM_THREADS=1
+course="$PWD/maps/track_20261217_024028_clean_duct30_sim"
+ros2 launch course_sim sim_launch.py profile:=premapped world_start:=path \
+  world_file:="${course}_world.zip" course_file:="${course}_course.zip" \
+  obstacles:="-5.65,-1.36,-62;-0.82,-0.63,23" use_rviz:=true wait_for_pose:=true
+```
+
+`rviz_world`의 **2D Pose Estimate**로 시작 위치와 진행 방향을 지정한다. 비교 주행의 출발 자세는 world 좌표 (0.57 m, 0.92 m), 방향 78°였다. 같은 조건에서 기존 정지 후 전환 동작을 비교하려면 실행 명령에 `early_duct_handoff:=false`를 추가한다.
+
 ## 수동 사전 매핑과 첫 바퀴부터 MAP 추종
 
 차량 워크스페이스를 빌드하고 `install/setup.bash`(zsh에서는 `install/setup.zsh`)를 불러온 뒤 사용한다.

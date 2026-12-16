@@ -62,7 +62,7 @@ Visualization Manager:
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /sim/add_obstacle
+        Value: /sim/edit_obstacle
   Value: true
   Views:
     Current:

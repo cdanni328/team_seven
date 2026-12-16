@@ -49,6 +49,7 @@ class Params:
         self.use_request = False
         self.limit_map_speed = True    # MAP·APPROACH에 원본 LiDAR의 양수 속도 상한 적용 (0은 항상 정지)
         self.request_timeout = 0.5      # 요청이 이보다 오래되면 정지 [s]
+        self.reverse_extra_distance = 0.0  # distance after a passable gap first appears [m]
         self.reverse_wait = 0.5         # Disparity에서 멈춘 채 통과 불가가 이만큼 이어지면 후진 [s]
         self.reverse_speed = 0.3        # [m/s]
         self.max_reverse = 1.0          # Disparity 한 번에 후진할 수 있는 거리 합 [m]
@@ -136,7 +137,22 @@ class ModeLogic:
         self.forward_since = None       # Disparity 전진을 시작한 시각
         self.blocked_since = None       # 전진 중 통과 불가가 시작된 시각
         self.reversed = 0.0             # 이번 Disparity에서 후진한 거리 합 [m]
+        self.odom_pose = None
+        self.odom_time = -math.inf
+        self.gap_origin = None
         self.reverse_count = 0          # 이번 Disparity에서 후진을 시작한 횟수
+
+    def update_recovery_pose(self, now, x, y, heading):
+        if not all(map(math.isfinite, (now, x, y, heading))):
+            self.gap_origin = self.odom_pose = None
+            return
+        if self.odom_pose is not None:
+            dt = now - self.odom_time
+            jump = math.hypot(x - self.odom_pose[0], y - self.odom_pose[1])
+            if dt > self.p.cmd_timeout or jump > self.p.reverse_speed * max(dt, 0.) * 3 + 0.05:
+                self.gap_origin = None
+        self.odom_pose = (x, y, heading)
+        self.odom_time = now
 
     def reset_repeat_authorization(self):
         self.used_repeat = False
@@ -220,10 +236,19 @@ class ModeLogic:
         dt = 1.0 / p.rate_hz
         self.notice = None
         front_blocked = speed_limit is not None and speed_limit <= 0.0
+        preview_approach = request == 'approach_gap'
+        if preview_approach:
+            request = 'approach'
         if request in ('map', 'approach'):         # MAP으로 돌아갔을 때만 초기화 (잠깐의 정지 요청에는 후진 한도 유지)
             if self.disp_state != 'wait' or self.reversed or self.reverse_count:
                 self.disp_state, self.disp_since, self.pass_since, self.reversed = 'wait', None, None, 0.0
                 self.reverse_count = 0
+        if request != 'disparity':
+            preconfirm = (preview_approach and armed and passable and duct_cmd is not None
+                          and speed_limit is not None and speed_limit >= p.min_drive_speed)
+            self.pass_since = (now if self.pass_since is None else self.pass_since) if preconfirm else None
+        if request != 'disparity' or not armed:
+            self.gap_origin = None
         if not armed or request in (None, 'stop'):
             cmd, self.source, limit = (0.0, self.steer), 'stop', 0.0
         elif request in ('map', 'approach'):
@@ -242,6 +267,8 @@ class ModeLogic:
         self.speed = max(self.speed - dv, min(self.speed + dv, v_t))
         if limit is not None:
             self.speed = min(self.speed, limit)
+        if p.reverse_extra_distance > 0 and self.source == 'stop' and self.speed < 0:
+            self.speed = 0.0
         if self.source == 'recover':
             self.reversed += abs(self.speed) * dt
         return self.speed, self.steer, self.mode, None
@@ -283,6 +310,19 @@ class ModeLogic:
                     return (0.0, self.steer), 0.0
             else:
                 self.disp_since = None
+        elif state == 'reverse' and p.reverse_extra_distance > 0:
+            fresh = self.odom_pose is not None and now - self.odom_time <= p.cmd_timeout
+            if not fresh or not ok:
+                self.gap_origin = None
+            elif self.gap_origin is None:
+                self.gap_origin = self.odom_pose
+            if self.gap_origin is not None and confirmed:
+                x, y, heading = self.gap_origin
+                backed = ((x - self.odom_pose[0]) * math.cos(heading)
+                          + (y - self.odom_pose[1]) * math.sin(heading))
+                if backed >= p.reverse_extra_distance:
+                    state = 'forward'
+                    self.notice = f'통과 가능 지점에서 {backed:.2f} m 추가 후진 → Disparity 전진'
         elif state == 'reverse':
             if confirmed:
                 state = 'forward'
@@ -309,12 +349,21 @@ class ModeLogic:
             limit = p.duct_speed_limit if speed_limit is None else min(speed_limit, p.duct_speed_limit)
             return (duct_cmd or (0.0, self.steer)), limit
         if state == 'reverse':
+            if p.reverse_extra_distance > 0 and (
+                    self.odom_pose is None or now - self.odom_time > p.cmd_timeout or not rear_clear(scan, p)):
+                self.source = 'stop'
+                return (0.0, self.steer), 0.0
             self.source = 'recover'
             return (-p.reverse_speed, 0.0), None
         self.source = 'stop'
         return (0.0, self.steer), 0.0
 
     def _start_reverse(self, scan, why):
+        if self.p.reverse_extra_distance > 0:
+            self.gap_origin = None
+            self.reverse_count += 1
+            self.notice = f'Disparity {why} → 후방 확인하며 후진 ({self.reverse_count}번째)'
+            return 'reverse'
         if self.reverse_count >= self.p.max_reverse_cycles:
             self.notice = f'Disparity {why}, 후진을 이미 {self.reverse_count}번 시작함 → 반복 방지로 정지하고 대기'
             return 'hold'
