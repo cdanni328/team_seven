@@ -51,7 +51,7 @@ lap_planner:
     odom_max_age: 0.4             # [s] /odom 메시지 최대 나이
     odom_fallback_time: 2.5        # [s] 마지막 유효 정합부터
     odom_fallback_distance: 3.0    # [m] 마지막 유효 정합부터 누적 이동 거리
-    odom_recovery_max_shift: 0.20  # [m] 주행 중 적용할 수 있는 재정합 위치 보정 상한
+    odom_recovery_max_shift: 0.40  # [m] 주행 중 적용할 수 있는 재정합 위치 보정 상한
     odom_recovery_max_heading_deg: 10.0  # [deg] 주행 중 적용할 수 있는 방향 보정 상한
     # 회피 경로가 없으면 SQP를 재시도하며 접근한다. 정지 상태에서 handoff_time이 지나면
     # Disparity(통과 가능하면 전진, 아니면 후진하며 확인. 그동안 SQP 경로가 생기면 MAP).
