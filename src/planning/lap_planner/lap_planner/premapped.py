@@ -90,8 +90,11 @@ class SupervisorParams:
         self.near_distance = 0.8        # 막힌 곳이 이보다 가까울 때 멈추면 정면 안전 정지로 보고 handoff_time 뒤 넘긴다 [m]
         self.hold_distance = 0.0        # >0이면 회피 경로 없이 막힌 곳이 이보다 가까워지면 멈춘다 [m]. 더 다가가면 SQP가
                                         # 꺾을 거리가 없어(약 1.2 m 필요) 실패만 하다 충돌 직전까지 붙고 오래 후진했다 (1204_1756)
+        self.approach_decel = 0.0       # >0이면 APPROACH 속도 상한 = hold_distance에서 멈출 수 있는 속도
+                                        # √(2·decel·(막힌 곳 − hold_distance)) [m/s^2]. 0이면 hold 전까지 감속 없음.
+                                        # 4 m/s에서 3 m/s^2로 멈추려면 2.7 m가 필요해, hold에서야 0을 주면 막힌 곳을 넘는다
         self.handoff_speed = 0.05       # 이보다 느리면 멈춘 것으로 본다 [m/s]
-        self.handoff_time = 0.5         # APPROACH에서 이만큼 멈춰 있으면 DISPARITY [s]
+        self.handoff_time = 0.5        # APPROACH에서 이만큼 멈춰 있으면 DISPARITY [s]
         self.stuck_time = 1.0           # MAP 중 이만큼 멈춰 있으면 DISPARITY [s] (조이스틱 정지는 제외)
         self.rejoin_margin = 0.5        # 장애물 끝보다 이만큼 지나야 MAP 복귀 [m]
         self.rejoin_lateral = 0.20      # 복귀할 때 원래 경로와의 최대 횡오차 [m]
@@ -111,6 +114,15 @@ class PremappedSupervisor:
         self.stopped_since = None
         self.end_s = None               # DISPARITY로 넘길 때 장애물 끝 (원래 경로 진행 거리)
         self.reason = '시작: 위치 추정 대기'
+
+    def approach_cap(self, block_distance):
+        """APPROACH 속도 상한: hold_distance 안이면 0, approach_decel > 0이면 hold에서 멈출 수 있는 속도, 아니면 없음."""
+        if block_distance is None:
+            return math.inf
+        room = block_distance - self.p.hold_distance
+        if room <= 0.0:
+            return 0.0
+        return math.sqrt(2.0 * self.p.approach_decel * room) if self.p.approach_decel > 0.0 else math.inf
 
     def step(self, now, ready, status, block_distance, obstacle_end_s, speed, station, lateral,
              heading_error, lap_length, not_ready_reason='', can_move=True, stuck_end_s=None,
@@ -159,7 +171,7 @@ class PremappedSupervisor:
                                  '→ Disparity', before)
             return self._set(MAP, 'SQP 회피 경로 적용' if status == 'detour' else '경로 앞 비어 있음',
                              before, inf=True)
-        cap = 0.0 if block_distance is not None and block_distance <= p.hold_distance else math.inf
+        cap = self.approach_cap(block_distance)
         # 막힌 곳 바로 앞에서 멈췄으면(정면 안전 정지) handoff_time, 그 전에 멈췄으면(출발 직후 가속 전 등) stuck_time
         at_stop = block_distance is not None and block_distance <= p.near_distance
         wait = p.handoff_time if at_stop else p.stuck_time

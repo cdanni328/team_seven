@@ -118,6 +118,7 @@ class LapPlanner(Node):
                 setattr(self.tp, key, value)
             self.supervisor = PremappedSupervisor(SupervisorParams(
                 near_distance=f('approach_near_distance', 0.8), hold_distance=f('approach_hold_distance', 0.0),
+                approach_decel=f('approach_decel', 0.0),
                 handoff_time=f('handoff_time', 0.5),
                 rejoin_margin=f('rejoin_margin', 0.5), rejoin_lateral=f('rejoin_lateral', 0.20),
                 rejoin_heading_deg=f('rejoin_heading_deg', 20.0)))
@@ -561,7 +562,7 @@ class LapPlanner(Node):
             dx, dy, ang = correction
             c, s = math.cos(ang), math.sin(ang)
             scan = self.scan_xy @ np.array([[c, s], [-s, c]]) + (dx, dy)
-            follow, status = av.update(now, (x, y), scan)
+            follow, status = av.update(now, (x, y), scan, yaw=yaw)
             station, lateral, path_yaw = av.station((x, y))
             heading = wrap_angle(yaw - path_yaw)
         if av.failure_note:

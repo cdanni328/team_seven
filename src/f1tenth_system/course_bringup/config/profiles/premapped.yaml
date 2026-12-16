@@ -43,13 +43,13 @@ lap_planner:
   ros__parameters:
     course_mode: saved
     enable_repeat: true
-    v_cap: 7.0
+    v_cap: 5.0
     # 주행 중 정합이 무효면 마지막 지도 보정과 최신 odom으로 한시적으로 경로 추종을 이어간다.
     # 스캔·odom·정합 상태 메시지가 끊기거나 주행 한도에 도달하면 정지한다.
     stop_on_localization_loss: false
     odom_max_age: 0.20             # [s] /odom 메시지 최대 나이
-    odom_fallback_time: 1.0        # [s] 마지막 유효 정합부터
-    odom_fallback_distance: 0.80   # [m] 마지막 유효 정합부터 누적 이동 거리
+    odom_fallback_time: 2.0        # [s] 마지막 유효 정합부터
+    odom_fallback_distance: 2.0    # [m] 마지막 유효 정합부터 누적 이동 거리
     odom_recovery_max_shift: 0.20  # [m] 주행 중 적용할 수 있는 재정합 위치 보정 상한
     odom_recovery_max_heading_deg: 10.0  # [deg] 주행 중 적용할 수 있는 방향 보정 상한
     # 회피 경로가 없으면 SQP를 재시도하며 접근한다. 정지 상태에서 handoff_time이 지나면
@@ -59,6 +59,9 @@ lap_planner:
     # 회피 경로 없이 막힌 곳이 이보다 가까워지면 멈춘다 (차 기준점=뒷축 기준, 범퍼 앞 약 0.6 m). SQP는 꺾을 거리가
     # 약 1.2 m 필요해, 더 다가가면 실패만 하다 충돌 직전까지 붙고 오래 후진했다 (1204_1756)
     approach_hold_distance: 1.0   # [m]
+    # 회피 경로 없이 막혔을 때 hold 지점에서 멈출 수 있게 미리 줄이는 감속 [m/s^2]. mode_manager accel(3.0)보다 작게.
+    # 고속 코스(4 m/s)에서 hold에서야 0을 주면 멈추는 데 2.7 m가 필요해 막힌 곳을 넘는다
+    approach_decel: 2.5           # [m/s^2]
     handoff_time: 0.5             # [s]
     rejoin_margin: 0.5            # [m]
     rejoin_lateral: 0.20          # [m]

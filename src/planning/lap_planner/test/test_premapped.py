@@ -155,3 +155,14 @@ def test_fallback_does_not_handoff_to_disparity_when_blocked():
         state, cap, _ = sup.step(now, True, 'blocked', 0.5, 2.0, 0.0, 0.5, 0.0, 0.0, L,
                                  allow_disparity=False)
         assert (state, cap) == (APPROACH, 0.0)
+
+
+def test_approach_decel_caps_speed_to_stop_at_hold_distance():
+    sup = PremappedSupervisor(SupervisorParams(hold_distance=1.0, approach_decel=2.5))
+    assert math.isinf(sup.approach_cap(None))
+    assert sup.approach_cap(3.5) == pytest.approx(math.sqrt(2 * 2.5 * 2.5))   # 3.5 m 앞이면 약 3.54 m/s
+    assert sup.approach_cap(1.0) == 0.0
+    step(sup, 0.)
+    _, cap, _ = step(sup, 0.1, 'blocked', block=2.0, end=8.0, speed=3.0, station=5.0)
+    assert cap == pytest.approx(math.sqrt(5.0))                    # 4 m/s 코스여도 hold에서 멈출 수 있는 속도
+    assert math.isinf(PremappedSupervisor(SupervisorParams(hold_distance=1.0)).approach_cap(2.0))   # 0 = 끔

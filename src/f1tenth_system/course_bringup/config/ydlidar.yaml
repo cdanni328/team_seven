@@ -32,7 +32,7 @@
     angle_max: 180.0
     angle_min: -180.0
     range_max: 30.0
-    range_min: 0.05
+    range_min: 0.25
     # TEA 제조사 기본값. 10.0 으로 두면 라이다 회전수를 낮춰 버린다 (20 Hz -> 10 Hz).
     frequency: 20.0
     invalid_range_is_inf: false

@@ -11,7 +11,7 @@ mode_manager:
     hold_to_lane: 0.1         # DUCT → LANE 전환 대기 [s] (덕트 출구에서 차선 넘지 않게)
     lane_trust: 0.3
     startup_wait: 1.0
-    max_steer: 0.4
+    max_steer: 0.41
     steer_rate: 4.0
     accel: 3.0
     cmd_timeout: 0.25

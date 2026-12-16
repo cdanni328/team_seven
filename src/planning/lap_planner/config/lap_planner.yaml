@@ -25,7 +25,7 @@ lap_planner:
     v_min_repeat: 0.8           # [m/s]
     # 추종 (제어 노드와 같은 값)
     wheelbase: 0.33             # 실측
-    max_steer: 0.4              # 실측
+    max_steer: 0.41             # 실측
     steering_lut_csv: ""        # 비어 있으면 자전거 모델, 보정한 실차 LUT의 CSV 경로 지정 가능
     predict_t: 0.1              # 지연 보상 [s]
     q_l1: 0.5

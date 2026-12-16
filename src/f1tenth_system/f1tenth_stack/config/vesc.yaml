@@ -23,7 +23,7 @@
     brake_min: -20000.0
     brake_max: 200000.0
     speed_min: -15000.0  # team_seven: 안전 상한 (Miru -100000). gain 3448 기준 약 4.35 m/s
-    speed_max: 15000.0  # team_seven: 안전 상한 (Miru 100000). gain 3448 기준 약 4.35 m/s. 더 빠르게 달릴 때 올림
+    speed_max: 15300.0  # 전진 ERPM 상한. gain 3448 기준 약 4.44 m/s
     position_min: 0.0
     position_max: 0.0
     # 서보 기계적 끝 0.07 / 0.87 에서 여유 0.02. 최대 조향각 약 좌 0.41 / 우 0.45 rad
