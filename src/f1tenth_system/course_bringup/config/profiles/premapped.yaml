@@ -41,6 +41,7 @@ track_slam:
     course_mode: saved
 lap_planner:
   ros__parameters:
+    scan_max_age: 0.8
     course_mode: saved
     enable_repeat: true
     v_cap: 5.0
