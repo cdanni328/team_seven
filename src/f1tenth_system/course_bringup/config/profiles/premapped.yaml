@@ -1,9 +1,8 @@
 # 출발선에서 저장 코스를 로드하고 정합 후 MAP 추종을 시작한다.
 duct_follower:
   ros__parameters:
-    # Disparity 최고속도 [m/s]. MAP이 해제된 동안 대신 달리므로 저장 코스 목표 속도(v_cap 1.5)와 맞춘다.
-    # 3.0이면 MAP 재진입 대기(1 s) 동안 2.5~2.8 m/s까지 가속해 첫 코너에서 충돌했다 (track_1202 시뮬레이션).
-    max_speed: 1.5
+    # 글로벌 경로 상한을 4에서 3 m/s로 낮춘 비율을 기존 Disparity 상한 1.5 m/s에도 적용한다.
+    max_speed: 1.125
     # 박스 모서리 옆을 막는 폭 = 차 반폭(0.15) + 0.10 [m] (SQP 박스 쪽 여유와 같게).
     bubble: 0.25
     # 정면 안전 정지 판단 폭·통과 가능 판정 차체 폭의 절반 = 차 반폭 + 0.02 [m]. 0.20이면 SQP가 벽에서 0.05 m 떨어지게
@@ -18,7 +17,7 @@ duct_follower:
 mode_manager:
   ros__parameters:
     wait_for_repeat: true
-    duct_speed_limit: 1.5     # MAP에서 전환하는 순간에도 적용 [m/s]. duct_follower.max_speed와 같게
+    duct_speed_limit: 1.125     # MAP에서 전환하는 순간에도 적용 [m/s]. duct_follower.max_speed와 같게
     use_repeat: true
     repeat_in_lane: true
     # lap_planner 상태 기계 요청대로 선택: MAP / 접근(SQP 재시도) / 정지 / Disparity(통과 가능할 때 전진,
@@ -43,7 +42,7 @@ lap_planner:
   ros__parameters:
     course_mode: saved
     enable_repeat: true
-    v_cap: 7.0
+    v_cap: 3.0
     # 주행 중 정합이 무효면 마지막 지도 보정과 최신 odom으로 한시적으로 경로 추종을 이어간다.
     # 스캔·odom·정합 상태 메시지가 끊기거나 주행 한도에 도달하면 정지한다.
     stop_on_localization_loss: false

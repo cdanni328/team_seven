@@ -28,12 +28,12 @@ source /opt/ros/humble/setup.bash &&
 source install/setup.bash &&
 ros2 launch course_bringup race_launch.py \
   profile:=premapped use_slam:=true use_rviz:=false require_joystick:=true \
-  course_file:="$PWD/maps/track_20261217_024028_clean_duct30_sim_course.zip" \
+  course_file:="$PWD/maps/track_20261217_024028_clean_duct30_course_3mps.zip" \
   planner_scan_range:=5.5 detour_lookahead:=5.0 detour_corner_extension:=1.8 \
   early_duct_handoff:=true reverse_extra_distance:=0.30
 ```
 
-이 명령은 12월 17일 시뮬레이션에서 쓴 지도·글로벌 경로와 회피 설정을 실차 센서에 적용한다. 파일 이름에 `sim_course`가 들어간 ZIP이 경로를 담고 있다. 실제 장애물 위치는 차량 라이다가 관측한다. 비교에 사용한 박스 두 개 배치에서는 두 바퀴 동안 충돌이 없었다. 별도의 세 박스 시뮬레이션 세션에서는 7바퀴 시점에 누적 충돌 5회가 기록됐다.
+12월 17일 검증 코스와 동일한 경로 좌표에 최고 3.0 m/s 속도 프로파일을 적용한다. SQP 회피 상한은 2.4 m/s(80%), Disparity 상한은 1.125 m/s다. 실제 장애물 위치는 차량 라이다가 관측한다. 다음 기록은 속도를 변경하기 전의 결과다. 비교에 사용한 박스 두 개 배치에서는 두 바퀴 동안 충돌이 없었다. 별도의 세 박스 시뮬레이션 세션에서는 7바퀴 시점에 누적 충돌 5회가 기록됐다.
 
 **3. 출발 전 확인** 다른 Jetson SSH 터미널에서 아래 블록을 실행한다. 순서대로 조이스틱 보호와 조기 전환이 모두 `True`인지, 위치 정합이 `data: true`인지 확인한다. RViz에서 스캔과 지도가 맞는지 확인한 뒤 조이스틱으로 AUTONOMOUS를 선택한다. 주행을 멈출 때는 조이스틱 STOP을 누른다.
 
@@ -53,9 +53,9 @@ ROS 2 Humble 워크스페이스를 빌드한 뒤 저장소 루트에서 실행�
 ```sh
 source install/setup.bash
 export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=87 OPENBLAS_NUM_THREADS=1
-course="$PWD/maps/track_20261217_024028_clean_duct30_sim"
+course="$PWD/maps/track_20261217_024028_clean_duct30"
 ros2 launch course_sim sim_launch.py profile:=premapped world_start:=path \
-  world_file:="${course}_world.zip" course_file:="${course}_course.zip" \
+  world_file:="${course}_sim_world.zip" course_file:="${course}_course_3mps.zip" \
   obstacles:="-5.65,-1.36,-62;-0.82,-0.63,23" use_rviz:=true wait_for_pose:=true
 ```
 
@@ -89,7 +89,7 @@ ros2 launch course_sim sim_launch.py profile:=premapped world_start:=path \
    ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=true
    ```
 
-   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서는 `/source=repeat`로 MAP 제어기를 사용한다. 지도에 없던 장애물이 경로와 겹치면 좌우 우회를 SLSQP로 계산한다. 지도 여유, 장애물과의 거리, 조향 한계를 통과한 경로를 추종하고 센터라인으로 복귀한다. 첫 MAP 출발 후 추종 명령이 해제되면 융합 스캔을 사용하는 disparity가 최고 1.5 m/s(저장 코스 목표 속도와 같게)로 주행하고, MAP 조건이 회복되면 복귀한다. 전방 안전 속도 상한과 조이스틱 정지 조건이 주행에 우선한다. RViz의 차량 옆 **Current controller**에 MAP, Disparity, STOP과 속도 명령이 표시된다.
+   저장된 지도로 정합하고 RViz에 경로가 표시된다. AUTONOMOUS에서는 `/source=repeat`로 MAP 제어기를 사용한다. 지도에 없던 장애물이 경로와 겹치면 좌우 우회를 SLSQP로 계산한다. 지도 여유, 장애물과의 거리, 조향 한계를 통과한 경로를 추종하고 센터라인으로 복귀한다. 첫 MAP 출발 후 추종 명령이 해제되면 융합 스캔을 사용하는 disparity가 최고 1.125 m/s로 주행하고, MAP 조건이 회복되면 복귀한다. 전방 안전 속도 상한과 조이스틱 정지 조건이 주행에 우선한다. RViz의 차량 옆 **Current controller**에 MAP, Disparity, STOP과 속도 명령이 표시된다.
 
    위치 추정을 잃으면 RViz의 지도 화면에서 **2D Pose Estimate**를 선택한다. 지도에서 차량의 실제 위치를 클릭하고 차가 향하는 방향으로 드래그한다. `track_slam`이 이후 센서 관측 두 번에서 정합을 확인하면 MAP 추종이 다시 가능해진다. 시뮬레이션에서는 `rviz_vehicle` 창에서 위치 추정을 보정한다. `rviz_world`의 같은 도구는 시뮬레이터의 출발 자세를 지정한다.
 
