@@ -5,6 +5,47 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
 [docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
+## Jetson 실차에서 last 코스로 주행하기
+
+기존 ROS 2 Humble 차량 환경을 사용한다. 젯슨에 SSH로 접속한 Bash 터미널에서 실행한다. 저장소가 다른 경로에 있으면 첫 줄의 `~/team_seven`을 해당 경로로 바꾼다.
+
+**1. 첫 실행 또는 원격 업데이트 후** 기존 주행 런치를 종료하고 아래 블록을 실행한다. 컴파일되는 Disparity 노드도 변경됐으므로 pull 후 빌드까지 필요하다. 단계가 실패하면 다음 명령은 실행되지 않는다.
+
+```sh
+cd ~/team_seven &&
+git fetch origin &&
+git switch last &&
+git pull --ff-only origin last &&
+source /opt/ros/humble/setup.bash &&
+colcon build --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+**2. 주행할 때마다** 차량을 매핑 때의 출발 위치와 진행 방향에 맞추고 조이스틱을 STOP에 둔 채 실행한다.
+
+```sh
+cd ~/team_seven &&
+source /opt/ros/humble/setup.bash &&
+source install/setup.bash &&
+ros2 launch course_bringup race_launch.py \
+  profile:=premapped use_slam:=true use_rviz:=false require_joystick:=true \
+  course_file:="$PWD/maps/track_20261217_024028_clean_duct30_sim_course.zip" \
+  planner_scan_range:=5.5 detour_lookahead:=5.0 detour_corner_extension:=1.8 \
+  early_duct_handoff:=true reverse_extra_distance:=0.30
+```
+
+이 명령은 12월 17일 시뮬레이션에서 쓴 지도·글로벌 경로와 회피 설정을 실차 센서에 적용한다. 파일 이름에 `sim_course`가 들어간 ZIP이 경로를 담고 있다. 실제 장애물 위치는 차량 라이다가 관측한다. 비교에 사용한 박스 두 개 배치에서는 두 바퀴 동안 충돌이 없었다. 별도의 세 박스 시뮬레이션 세션에서는 7바퀴 시점에 누적 충돌 5회가 기록됐다.
+
+**3. 출발 전 확인** 다른 Jetson SSH 터미널에서 아래 블록을 실행한다. 순서대로 조이스틱 보호와 조기 전환이 모두 `True`인지, 위치 정합이 `data: true`인지 확인한다. RViz에서 스캔과 지도가 맞는지 확인한 뒤 조이스틱으로 AUTONOMOUS를 선택한다. 주행을 멈출 때는 조이스틱 STOP을 누른다.
+
+```sh
+cd ~/team_seven &&
+source /opt/ros/humble/setup.bash &&
+source install/setup.bash &&
+ros2 param get /mode_manager require_joystick &&
+ros2 param get /lap_planner early_duct_handoff &&
+ros2 topic echo /track_slam/localization_ok --once
+```
+
 ## 12월 17일 검증 코스 시뮬레이션
 
 ROS 2 Humble 워크스페이스를 빌드한 뒤 저장소 루트에서 실행한다.
