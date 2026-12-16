@@ -212,6 +212,12 @@ class LapPlanner(Node):
                 self.get_logger().info(f'매핑: 지도는 {map_file_for(self.course_file)}, '
                                        f'경로까지 성공하면 {self.course_file}에 저장')
             else:
+                from track_slam.msg import LocalizationTiming, PlannerTiming
+                self.latest_valid_match_scan = None
+                self.used_map_tf_stamp = None
+                self.pub_timing = self.create_publisher(PlannerTiming, '/lap_planner/input_timing', 10)
+                self.create_subscription(LocalizationTiming, '/track_slam/localization_timing',
+                                         self.on_match_timing, 10)
                 from lap_planner.course_archive import load_course
                 if not self.enable_repeat:
                     raise ValueError('저장 코스 주행에는 MAP 제어기가 필요합니다')
@@ -348,7 +354,14 @@ class LapPlanner(Node):
         self.localization_ok = msg.data
         self.localization_stamp = self.get_clock().now()
 
+    def on_match_timing(self, msg):
+        stamp = Time.from_msg(msg.header.stamp)
+        if msg.valid and (self.pose_reset_stamp is None or stamp >= self.pose_reset_stamp):
+            self.latest_valid_match_scan = msg.header.stamp
+
     def on_pose_reset(self, msg):
+        self.latest_valid_match_scan = None
+        self.used_map_tf_stamp = None
         self.pose_reset_stamp = Time.from_msg(msg.stamp)
         self.odom_fallback.reset()
         self.pending_scans.clear()
@@ -553,7 +566,22 @@ class LapPlanner(Node):
                         and sup.state in (MAP, APPROACH) and self.control_source in ('map', 'approach'))
         correction, using_odom, why = self.odom_fallback.step(
             now, odom, correction, matched_at, can_fallback, stopped)
+        if correction is not None and not using_odom:
+            self.used_map_tf_stamp = self.candidate_map_tf_stamp
         ready = correction is not None and scan_ok
+        if self.pub_timing.get_subscription_count():
+            timing = self.pub_timing.msg_type()
+            timing.header.frame_id = self.map_frame
+            timing.header.stamp = now_ros.to_msg()
+            timing.inputs_ready = ready
+            timing.odom_fallback = using_odom
+            if self.scan_stamp is not None:
+                timing.obstacle_scan = self.scan_stamp.to_msg()
+            if self.latest_valid_match_scan is not None:
+                timing.latest_valid_match_scan = self.latest_valid_match_scan
+            if correction is not None and self.used_map_tf_stamp is not None:
+                timing.map_tf_stamp = self.used_map_tf_stamp
+            self.pub_timing.publish(timing)
         if not scan_ok:
             received_age = self.age_since(now_ros, self.scan_received_stamp)
             why = ('스캔 TF 변환 실패' if 0 <= received_age < self.scan_max_age else
@@ -653,7 +681,10 @@ class LapPlanner(Node):
             return None
         t = tf.transform
         correction = (t.translation.x, t.translation.y, yaw_of(t.rotation))
-        return correction if all(map(math.isfinite, correction)) else None
+        if not all(map(math.isfinite, correction)):
+            return None
+        self.candidate_map_tf_stamp = tf.header.stamp
+        return correction
 
     def step(self):
         t0 = time.perf_counter()

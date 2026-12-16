@@ -38,6 +38,8 @@ mode_manager:
 track_slam:
   ros__parameters:
     separate_sensor_layers: true
+    # Experimental per-return odom compensation; see the localization comparison.
+    deskew_lidar: false
     course_mode: saved
 lap_planner:
   ros__parameters:

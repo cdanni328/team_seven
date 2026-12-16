@@ -54,6 +54,21 @@ LikelihoodField field_from_hits(const karto::PointVectorDouble & hits, double re
 }
 }  // namespace
 
+void compensate_sweep(karto::PointVectorDouble & points, const std::vector<double> & fractions,
+  const Pose2 & start, const Pose2 & end)
+{
+  const double c = std::cos(start.GetHeading()), s = std::sin(start.GetHeading());
+  const double dx = end.GetX() - start.GetX(), dy = end.GetY() - start.GetY();
+  const double yaw = karto::math::NormalizeAngle(end.GetHeading() - start.GetHeading());
+  for (std::size_t i = 0; i < points.size(); ++i) {
+    const double fraction = fractions[i];
+    const double a = fraction * yaw, ca = std::cos(a), sa = std::sin(a);
+    const double x = points[i].GetX(), y = points[i].GetY();
+    points[i] = {fraction * (c * dx + s * dy) + ca * x - sa * y,
+      fraction * (-s * dx + c * dy) + sa * x + ca * y};
+  }
+}
+
 LikelihoodField::LikelihoodField(const karto::OccupancyGrid & grid)
 : width_(grid.GetWidth()), height_(grid.GetHeight()),
   scale_(grid.GetCoordinateConverter()->GetScale()),
@@ -153,8 +168,14 @@ Match FrozenMapMatcher::track(
       const double lateral = (-s * x + c * y) / prior.lateral_stddev;
       const double yaw = karto::math::NormalizeAngle(pose.GetHeading() - predicted.GetHeading()) /
         prior.yaw_stddev;
+      const double penalty = 0.012 * (forward * forward + lateral * lateral + yaw * yaw);
+      // Bilinear interpolation and both sensor averages are bounded by one.
+      // Keep a rounding allowance so near ties retain the original evaluation order.
+      if (1.0 + 1e-10 - penalty < objective) {
+        return;
+      }
       const double score = response(pose, points, lanes);
-      const double value = score - 0.012 * (forward * forward + lateral * lateral + yaw * yaw);
+      const double value = score - penalty;
       if (value > objective) {
         best = {pose, score};
         objective = value;

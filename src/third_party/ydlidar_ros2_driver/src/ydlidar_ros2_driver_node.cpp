@@ -218,7 +218,8 @@ int main(int argc, char *argv[]) {
     if (laser.doProcessSimple(scan)) {
 
       auto scan_msg = std::make_shared<sensor_msgs::msg::LaserScan>();
-      auto pc_msg = std::make_shared<sensor_msgs::msg::PointCloud>();
+      const bool publish_cloud = pc_pub->get_subscription_count() > 0;
+      sensor_msgs::msg::PointCloud cloud;
 
       // team_seven: TEA(TiaLidarDriver)는 패킷의 장치 시각(전원을 켠 뒤 경과 시간)을 stamp로 준다.
       // 시스템 시각과 1초 넘게 다르면 TF·SLAM이 스캔 시각을 찾지 못하므로 '지금 - 스캔 1회 시간'(첫 빔 시각)으로 바꾼다.
@@ -237,7 +238,7 @@ int main(int argc, char *argv[]) {
       scan_msg->header.stamp.sec = RCL_NS_TO_S(stamp_ns);
       scan_msg->header.stamp.nanosec =  stamp_ns - RCL_S_TO_NS(scan_msg->header.stamp.sec);
       scan_msg->header.frame_id = frame_id;
-      pc_msg->header = scan_msg->header;
+      cloud.header = scan_msg->header;
       scan_msg->angle_min = scan.config.min_angle;
       scan_msg->angle_max = scan.config.max_angle;
       scan_msg->angle_increment = scan.config.angle_increment;
@@ -250,11 +251,12 @@ int main(int argc, char *argv[]) {
       scan_msg->ranges.resize(size);
       scan_msg->intensities.resize(size);
 
-      pc_msg->channels.resize(2);
+      cloud.channels.resize(3);
+      cloud.channels[2].name = "scan_bin";
       int idx_intensity = 0;
-      pc_msg->channels[idx_intensity].name = "intensities";
+      cloud.channels[idx_intensity].name = "intensities";
       int idx_timestamp = 1;
-      pc_msg->channels[idx_timestamp].name = "stamps";
+      cloud.channels[idx_timestamp].name = "stamps";
 
       for(size_t i=0; i < scan.points.size(); i++) {
         int index = std::ceil((scan.points[i].angle - scan.config.min_angle)/scan.config.angle_increment);
@@ -265,21 +267,24 @@ int main(int argc, char *argv[]) {
 	  }
         }
 
-	if (scan.points[i].range >= scan.config.min_range &&
+	if (publish_cloud && scan.points[i].range >= scan.config.min_range &&
              scan.points[i].range <= scan.config.max_range) {
           geometry_msgs::msg::Point32 point;
           point.x = scan.points[i].range * cos(scan.points[i].angle);
           point.y = scan.points[i].range * sin(scan.points[i].angle);
           point.z = 0.0;
-          pc_msg->points.push_back(point);
-          pc_msg->channels[idx_intensity].values.push_back(scan.points[i].intensity);
-          pc_msg->channels[idx_timestamp].values.push_back(i * scan.config.time_increment);
+          cloud.points.push_back(point);
+          cloud.channels[idx_intensity].values.push_back(scan.points[i].intensity);
+          cloud.channels[idx_timestamp].values.push_back(i * scan.config.time_increment);
+          cloud.channels[2].values.push_back(static_cast<float>(index));
         }
 
       }
 
       laser_pub->publish(*scan_msg);
-      pc_pub->publish(*pc_msg);
+      if (publish_cloud) {
+        pc_pub->publish(cloud);
+      }
 
     } else {
       RCLCPP_ERROR(node->get_logger(), "Failed to get scan");

@@ -2,6 +2,9 @@
 #include "localization.hpp"
 #include "pose_graph.hpp"
 #include "track_slam/msg/frozen_course.hpp"
+#include "track_slam/msg/localization_timing.hpp"
+#include <sensor_msgs/msg/point_cloud.hpp>
+#include <sensor_msgs/msg/time_reference.hpp>
 
 #include <algorithm>
 #include <array>
@@ -54,6 +57,7 @@ struct SensorHits
 {
   Points lidar;
   Points lanes;
+  bool deskewed = false;
 };
 
 using Course = msg::FrozenCourse;
@@ -224,6 +228,17 @@ public:
       // 폐합이 검증되지 않은 초안 지도. lap_planner는 저장만 하고 경로를 만들지 않는다.
       draft_pub_ = create_publisher<Course>("/track_slam/course_draft", latched);
     } else if (course_mode == "saved") {
+      correction_pub_ = create_publisher<sensor_msgs::msg::TimeReference>("/track_slam/correction_source", 10);
+      timing_pub_ = create_publisher<msg::LocalizationTiming>("/track_slam/localization_timing", 10);
+      if (declare_parameter("deskew_lidar", false) && separate_layers_) {
+        cloud_sub_ = create_subscription<Cloud>("/point_cloud", rclcpp::SensorDataQoS().keep_last(2),
+          [this](Cloud::ConstSharedPtr cloud) {
+            clouds_.push_back(std::move(cloud));
+            if (clouds_.size() > 4) {
+              clouds_.pop_front();
+            }
+          });
+      }
       course_sub_ = create_subscription<Course>("/track_slam/course_snapshot", latched,
         [this](Course::ConstSharedPtr course) {restore(*course);});
       pose_reset_pub_ = create_publisher<std_msgs::msg::Header>("/track_slam/pose_reset", 10);
@@ -468,6 +483,98 @@ private:
     return hits;
   }
 
+  // Frozen-course tracking needs only the evenly spaced valid returns used by localize().
+  SensorHits tracking_hits(const LaserScan & raw, const rclcpp::Time & stamp, const Pose2 & odom)
+  {
+    if (beam_directions_.size() != raw.ranges.size() ||
+      cached_min_ != raw.angle_min || cached_increment_ != raw.angle_increment) {
+      cached_min_ = raw.angle_min;
+      cached_increment_ = raw.angle_increment;
+      beam_directions_.clear();
+      for (std::size_t i = 0; i < raw.ranges.size(); ++i) {
+        const double angle = raw.angle_min + static_cast<double>(i) * raw.angle_increment;
+        beam_directions_.emplace_back(std::cos(angle), std::sin(angle));
+      }
+    }
+    valid_bins_.clear();
+    for (std::size_t i = 0; i < raw.ranges.size(); ++i) {
+      if (raw.ranges[i] > laser_->GetMinimumRange() && raw.ranges[i] < laser_->GetRangeThreshold()) {
+        valid_bins_.push_back(i);
+      }
+    }
+    const std::size_t count = std::min<std::size_t>(128, valid_bins_.size());
+    Points selected;
+    selected.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+      const auto bin = valid_bins_[i * valid_bins_.size() / count];
+      const auto & dir = beam_directions_[bin];
+      const double range = raw.ranges[bin];
+      selected.emplace_back(range * dir.GetX(), (reversed_ ? -range : range) * dir.GetY());
+    }
+    SensorHits hits;
+    append_transformed(hits.lidar, selected, laser_->GetOffsetPose());
+    if (cloud_sub_ && !selected.empty()) {
+      hits.deskewed = deskew(raw, stamp, odom, hits.lidar);
+    }
+    hits.lanes = camera_hits(stamp);
+    return hits;
+  }
+
+  bool deskew(const LaserScan & raw, const rclcpp::Time & stamp, const Pose2 & start, Points & points)
+  {
+    // The driver sorts LaserScan by angle. Use acquisition times from the same
+    // revolution, never the sorted bin index or the previous revolution.
+    const auto cloud = std::find_if(clouds_.rbegin(), clouds_.rend(), [&](const auto & c) {
+      return c->header.stamp == raw.header.stamp && c->header.frame_id == raw.header.frame_id;
+    });
+    if (cloud == clouds_.rend() || !std::isfinite(raw.scan_time) ||
+      raw.scan_time <= 0 || raw.scan_time > 0.30) {
+      return false;
+    }
+    const auto & channels = (*cloud)->channels;
+    const auto field = [&](const char * name) {
+      return std::find_if(channels.begin(), channels.end(), [&](const auto & c) {return c.name == name;});
+    };
+    const auto bins = field("scan_bin"), times = field("stamps");
+    if (bins == channels.end() || times == channels.end() || bins->values.size() != times->values.size()) {
+      return false;
+    }
+    beam_times_.assign(raw.ranges.size(), -1.0f);
+    for (std::size_t j = 0; j < bins->values.size(); ++j) {
+      const float bin = bins->values[j];
+      if (bin >= 0 && bin < beam_times_.size() && bin == std::floor(bin)) {
+        beam_times_[static_cast<std::size_t>(bin)] = times->values[j];
+      }
+    }
+    double duration = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto bin = valid_bins_[i * valid_bins_.size() / points.size()];
+      const double t = beam_times_[bin];
+      if (!(t >= 0.0 && t <= raw.scan_time * 1.01)) {
+        return false;
+      }
+      duration = std::max(duration, t);
+    }
+    if (duration <= 0) {
+      return false;
+    }
+    Pose2 end;
+    try {
+      end = planar_pose(tf_buffer_.lookupTransform(odom_frame_, base_frame_,
+        stamp + rclcpp::Duration::from_seconds(duration), rclcpp::Duration::from_seconds(0)).transform);
+    } catch (const tf2::TransformException &) {
+      return false;
+    }
+    std::vector<double> fractions;
+    fractions.reserve(points.size());
+    for (std::size_t i = 0; i < points.size(); ++i) {
+      const auto bin = valid_bins_[i * valid_bins_.size() / points.size()];
+      fractions.push_back(beam_times_[bin] / duration);
+    }
+    compensate_sweep(points, fractions, start, end);
+    return true;
+  }
+
   Points camera_hits(const rclcpp::Time & stamp)
   {
     Points result;
@@ -522,6 +629,8 @@ private:
       return;
     }
 
+    using Clock = std::chrono::steady_clock;
+    const auto begin = Clock::now();
     try {
       const auto odom = planar_pose(tf_buffer_.lookupTransform(
         odom_frame_, base_frame_, stamp, rclcpp::Duration::from_seconds(0.04)).transform);
@@ -545,12 +654,29 @@ private:
           return;
         }
         apply_pose_seed(odom);
-        hits = sensor_hits(*raw, stamp);
         if (frozen_) {
+          const auto prepared_at = Clock::now();
+          hits = tracking_hits(*raw, stamp, odom);
+          const auto match_at = Clock::now();
           last_processed_ = stamp;
-          publish_valid(localize(hits, odom, stamp));
+          const bool valid = localize(hits, odom, stamp);
+          const auto end = Clock::now();
+          publish_valid(valid);
+          if (timing_pub_) {
+            using Ms = std::chrono::duration<float, std::milli>;
+            msg::LocalizationTiming timing;
+            timing.header = raw->header;
+            timing.finished = now();
+            timing.valid = valid;
+            timing.deskewed = hits.deskewed;
+            timing.tf_ms = Ms(prepared_at - begin).count();
+            timing.preparation_ms = Ms(match_at - prepared_at).count();
+            timing.match_ms = Ms(end - match_at).count();
+            timing_pub_->publish(timing);
+          }
           return;
         }
+        hits = sensor_hits(*raw, stamp);
       }
       auto observation = make_scan(scan);
       last_processed_ = stamp;
@@ -670,14 +796,15 @@ private:
     if (hits.lidar.size() + hits.lanes.size() < (separate_layers_ ? 8u : 20u)) {
       return false;
     }
-    const auto points = sampled(hits.lidar, 128);
+    const auto reduced = hits.lidar.size() > 128 ? sampled(hits.lidar, 128) : Points{};
+    const auto & points = reduced.empty() ? hits.lidar : reduced;
     const auto lanes = sampled(hits.lanes, 64);
 
     const auto tracked = frozen_matcher_->track(
       predicted, points, localization_max_translation_, localization_max_heading_, odom_prior_, lanes);
     if (!recovering_ && tracked.response >= localization_min_response_) {
       failures_ = 0;
-      correct_transform(odom, tracked.pose);
+      correct_transform(odom, tracked.pose, stamp);
       return true;
     }
     if (!recovering_ && ++failures_ < 3) {
@@ -717,7 +844,7 @@ private:
     recovering_ = false;
     failures_ = 0;
     pending_recovery_.reset();
-    correct_transform(odom, recovered->pose);
+    correct_transform(odom, recovered->pose, stamp);
     publish_transform();
     RCLCPP_INFO(
       get_logger(), "Localization recovered: score %.2f, shift %.2f m",
@@ -725,8 +852,10 @@ private:
     return true;
   }
 
-  void correct_transform(const Pose2 & odom, const Pose2 & corrected)
+  void correct_transform(const Pose2 & odom, const Pose2 & corrected,
+    std::optional<rclcpp::Time> source = std::nullopt)
   {
+    correction_source_ = source;
     map_from_odom_ = karto::Transform(odom, corrected).TransformPose(Pose2());
     have_map_transform_ = true;
   }
@@ -746,6 +875,15 @@ private:
     message.transform.translation.y = map_from_odom_.GetY();
     message.transform.rotation = quaternion(map_from_odom_.GetHeading());
     tf_broadcaster_.sendTransform(message);
+    if (correction_pub_ && correction_pub_->get_subscription_count() > 0) {
+      sensor_msgs::msg::TimeReference trace;
+      trace.header = message.header;
+      if (correction_source_) {
+        trace.time_ref = *correction_source_;
+      }
+      trace.source = "localization_scan";
+      correction_pub_->publish(trace);
+    }
   }
 
   void publish_valid(bool valid)
@@ -960,6 +1098,16 @@ private:
   double angle_increment_ = 0.0;
   double angle_min_ = 0.0;
   double odom_distance_ = 0.0;
+  using Cloud = sensor_msgs::msg::PointCloud;
+  rclcpp::Subscription<Cloud>::SharedPtr cloud_sub_;
+  std::deque<Cloud::ConstSharedPtr> clouds_;
+  Points beam_directions_;
+  std::vector<std::size_t> valid_bins_;
+  std::vector<float> beam_times_;
+  float cached_min_ = 0, cached_increment_ = 0;
+  std::optional<rclcpp::Time> correction_source_;
+  rclcpp::Publisher<sensor_msgs::msg::TimeReference>::SharedPtr correction_pub_;
+  rclcpp::Publisher<msg::LocalizationTiming>::SharedPtr timing_pub_;
   std::size_t scan_size_ = 0;
   int failures_ = 0;
   bool recovering_ = false;

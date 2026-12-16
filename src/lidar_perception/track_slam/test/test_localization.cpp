@@ -100,3 +100,17 @@ TEST(Localization, RecoversUsingLaneLayerWhenLidarIsAmbiguous)
   EXPECT_NEAR(recovered->pose.GetY(), 0.0, 0.05);
 }
 }  // namespace
+
+TEST(LocalizationSweep, TransformsEachReturnAtItsAcquisitionFraction)
+{
+  // Start heading north. Forward translation of 1 m and +90 degrees yaw.
+  karto::PointVectorDouble points{{1., 0.}, {1., 0.}, {1., 0.}};
+  track_slam::compensate_sweep(points, {0., 0.5, 1.},
+    {3., 4., karto::KT_PI / 2}, {3., 5., karto::KT_PI});
+  EXPECT_NEAR(points[0].GetX(), 1., 1e-12);
+  EXPECT_NEAR(points[0].GetY(), 0., 1e-12);
+  EXPECT_NEAR(points[1].GetX(), 0.5 + std::sqrt(0.5), 1e-12);
+  EXPECT_NEAR(points[1].GetY(), std::sqrt(0.5), 1e-12);
+  EXPECT_NEAR(points[2].GetX(), 1., 1e-12);
+  EXPECT_NEAR(points[2].GetY(), 1., 1e-12);
+}

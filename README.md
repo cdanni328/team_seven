@@ -9,6 +9,13 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 
 Jetson의 Bash 터미널에서 실행한다. 각 블록은 별도 터미널에서 복사해 사용할 수 있다.
 
+gpt-test의 localization 계측을 처음 사용할 때는 Jetson과 bag을 분석할 노트북에서 새 메시지 타입까지 빌드한다.
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+colcon build --symlink-install --packages-select track_slam ydlidar_ros2_driver lap_planner course_bringup && source install/setup.bash
+```
+
 **새 지도 매핑**
 ```bash
 cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
@@ -48,7 +55,7 @@ rviz2 -d "$(ros2 pkg prefix --share course_bringup)/rviz/race.rviz"
 ```bash
 cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
 mkdir -p ~/rosbags
-ros2 bag record -o "$HOME/rosbags/premapped_$(date +%Y%m%d_%H%M%S)" /scan /scan_fused /tf /tf_static /odom /drive /repeat/drive /commands/motor/speed /sensors/core /lap_planner/request /lap_planner/state /lap_planner/path /lap_planner/vehicle_footprint /lap_planner/observed_obstacles /track_slam/localization_ok /duct/passable /source /mode /lap /joy_teleop/mode /rosout /map
+ros2 bag record -o "$HOME/rosbags/premapped_$(date +%Y%m%d_%H%M%S)" /scan /scan_fused /point_cloud /track_slam/correction_source /track_slam/localization_timing /lap_planner/input_timing /tf /tf_static /odom /drive /repeat/drive /commands/motor/speed /sensors/core /lap_planner/request /lap_planner/state /lap_planner/path /lap_planner/vehicle_footprint /lap_planner/observed_obstacles /track_slam/localization_ok /duct/passable /source /mode /lap /joy_teleop/mode /rosout /map
 ```
 
 [12월 16일 주행 분석과 시뮬레이션 결과](docs/gpt-test/REPORT.md)

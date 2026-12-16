@@ -10,6 +10,7 @@ find_package(nav_msgs REQUIRED)
 find_package(message_filters REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
+find_package(builtin_interfaces REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
@@ -19,7 +20,8 @@ find_package(Boost REQUIRED COMPONENTS serialization thread)
 find_package(TBB REQUIRED)
 find_package(Ceres QUIET)
 find_package(rosidl_default_generators REQUIRED)
-rosidl_generate_interfaces(${PROJECT_NAME} "msg/FrozenCourse.msg" DEPENDENCIES nav_msgs)
+rosidl_generate_interfaces(${PROJECT_NAME} "msg/FrozenCourse.msg"
+  "msg/LocalizationTiming.msg" "msg/PlannerTiming.msg" DEPENDENCIES nav_msgs std_msgs builtin_interfaces)
 ament_export_dependencies(rosidl_default_runtime)
 
 # Ceres가 없으면 SLAM 노드만 빼고 패키지(설정 파일)는 설치해, 워크스페이스 전체 colcon build가 멈추지 않게 한다.

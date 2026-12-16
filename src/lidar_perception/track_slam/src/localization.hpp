@@ -21,6 +21,10 @@ struct Match
   double response;
 };
 
+// Express each sampled return in the base frame at the first beam.
+void compensate_sweep(karto::PointVectorDouble & points, const std::vector<double> & fractions,
+  const karto::Pose2 & start, const karto::Pose2 & end);
+
 class LikelihoodField
 {
 public:
