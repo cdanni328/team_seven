@@ -154,6 +154,7 @@ class LocalAvoidance:
         # 이미 아는 벽 점 거르기는 추종기와 같은 지도(경로 생성용, 팽창 포함)로 한다. 회피용 지도는 팽창을 뺄 수 있다
         known = base.known_clearance or self.grid.clearance
         points = scan[known(scan) > base.p.obstacle_known_tol]
+        self.observed_obstacles = points
         distance, idx = self.tree.query(points) if len(points) else (np.empty(0), np.empty(0, int))
         ahead = (base.s[idx] - station) % base.L
         hit = (distance < self.params.margin) & (ahead < self.lookahead)

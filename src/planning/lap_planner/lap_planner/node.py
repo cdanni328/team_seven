@@ -18,7 +18,7 @@ import time
 import numpy as np
 import rclpy
 from ackermann_msgs.msg import AckermannDriveStamped
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
@@ -26,6 +26,7 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Header, Int32, String
+from visualization_msgs.msg import Marker
 from tf2_ros import Buffer, TransformException, TransformListener
 
 from lap_planner.avoidance import LocalAvoidance
@@ -220,6 +221,21 @@ class LapPlanner(Node):
                 avoid_grid = (grid if self.detour_map_inflate == 1 else
                               GridMap.from_msg(course.grid, inflate_cells=self.detour_map_inflate))
                 self.avoidance = LocalAvoidance(self.tracker, avoid_grid, self.bp, **self.avoid_args)
+                self.pub_body = self.create_publisher(Marker, '/lap_planner/vehicle_footprint', latched)
+                if self.avoidance.body is not None:
+                    rear, front = self.avoidance.body
+                    half = self.bp.car_half_width
+                    marker = Marker(type=Marker.LINE_STRIP, frame_locked=True)
+                    marker.header.frame_id = self.base_frame
+                    marker.pose.orientation.w = 1.0
+                    marker.scale.x = 0.025
+                    marker.color.g, marker.color.b, marker.color.a = 0.85, 1.0, 1.0
+                    marker.points = [Point(x=x, y=y, z=0.08) for x, y in
+                                     ((front, half), (front, -half), (-rear, -half),
+                                      (-rear, half), (front, half))]
+                    self.pub_body.publish(marker)
+                self.pub_obstacles = self.create_publisher(Marker, '/lap_planner/observed_obstacles', 1)
+                self.last_obstacle_display = -math.inf
                 self.create_subscription(Header, '/track_slam/pose_reset', self.on_pose_reset, 10)
                 self.fsm.load_course()
                 self.course_pub = self.create_publisher(FrozenCourse, '/track_slam/course_snapshot', latched)
@@ -566,6 +582,20 @@ class LapPlanner(Node):
             c, s = math.cos(ang), math.sin(ang)
             scan = self.scan_xy @ np.array([[c, s], [-s, c]]) + (dx, dy)
             follow, status = av.update(now, (x, y), scan, yaw=yaw)
+            if now - self.last_obstacle_display >= 0.1 and self.pub_obstacles.get_subscription_count():
+                marker = Marker(type=Marker.POINTS)
+                marker.header.frame_id = self.map_frame
+                marker.header.stamp = self.scan_stamp.to_msg()
+                marker.pose.orientation.w = 1.0
+                marker.scale.x = marker.scale.y = 0.065
+                marker.color.r, marker.color.g, marker.color.a = 1.0, 0.3, 1.0
+                marker.lifetime.nanosec = 300_000_000
+                marker.points = [Point(x=float(px), y=float(py), z=0.12)
+                                 for px, py in av.observed_obstacles]
+                if not marker.points:
+                    marker.action = Marker.DELETE
+                self.pub_obstacles.publish(marker)
+                self.last_obstacle_display = now
             station, lateral, path_yaw = av.station((x, y))
             heading = wrap_angle(yaw - path_yaw)
         if av.failure_note:

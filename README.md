@@ -36,12 +36,19 @@ cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bas
 ros2 launch course_bringup race_launch.py profile:=premapped use_rviz:=false course_file:="$PWD/maps/track_20261216_010305_vcap5.zip"
 ```
 
+노트북에서 race.rviz를 열면 청록색 직사각형이 차량의 차체 윤곽이다(현재 0.48 × 0.30 m, 뒤축 기준 앞 0.40 m·뒤 0.08 m). 주황색 점은 회피 계획기가 지도에 이미 있는 벽을 걸러낸 뒤 남긴 LiDAR 반사점이다. 지도와 실제 벽의 위치가 어긋나면 벽도 주황색으로 나타날 수 있다. 초록색은 원본 LiDAR 스캔이다.
+
+```bash
+cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
+rviz2 -d "$(ros2 pkg prefix --share course_bringup)/rviz/race.rviz"
+```
+
 **Rosbag 녹화** — Ctrl+C로 종료하고 metadata.yaml이 생성될 때까지 기다린다.
 
 ```bash
 cd ~/team_seven && source /opt/ros/humble/setup.bash && source install/setup.bash
 mkdir -p ~/rosbags
-ros2 bag record -o "$HOME/rosbags/premapped_$(date +%Y%m%d_%H%M%S)" /scan /scan_fused /tf /tf_static /odom /drive /repeat/drive /commands/motor/speed /sensors/core /lap_planner/request /lap_planner/state /lap_planner/path /track_slam/localization_ok /duct/passable /source /mode /lap /joy_teleop/mode /rosout /map
+ros2 bag record -o "$HOME/rosbags/premapped_$(date +%Y%m%d_%H%M%S)" /scan /scan_fused /tf /tf_static /odom /drive /repeat/drive /commands/motor/speed /sensors/core /lap_planner/request /lap_planner/state /lap_planner/path /lap_planner/vehicle_footprint /lap_planner/observed_obstacles /track_slam/localization_ok /duct/passable /source /mode /lap /joy_teleop/mode /rosout /map
 ```
 
 [12월 16일 주행 분석과 시뮬레이션 결과](docs/gpt-test/REPORT.md)
