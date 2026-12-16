@@ -37,6 +37,7 @@ mode_manager:
     min_drive_speed: 0.3      # [m/s]
 track_slam:
   ros__parameters:
+    localization_min_response: 0.50
     separate_sensor_layers: true
     course_mode: saved
 lap_planner:
