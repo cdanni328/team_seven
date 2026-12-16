@@ -47,7 +47,7 @@ lap_planner:
     # 주행 중 정합이 무효면 마지막 지도 보정과 최신 odom으로 한시적으로 경로 추종을 이어간다.
     # 스캔·odom·정합 상태 메시지가 끊기거나 주행 한도에 도달하면 정지한다.
     stop_on_localization_loss: false
-    odom_max_age: 0.20             # [s] /odom 메시지 최대 나이
+    odom_max_age: 0.4             # [s] /odom 메시지 최대 나이
     odom_fallback_time: 2.0        # [s] 마지막 유효 정합부터
     odom_fallback_distance: 2.0    # [m] 마지막 유효 정합부터 누적 이동 거리
     odom_recovery_max_shift: 0.20  # [m] 주행 중 적용할 수 있는 재정합 위치 보정 상한
@@ -61,7 +61,7 @@ lap_planner:
     approach_hold_distance: 1.0   # [m]
     # 회피 경로 없이 막혔을 때 hold 지점에서 멈출 수 있게 미리 줄이는 감속 [m/s^2]. mode_manager accel(3.0)보다 작게.
     # 고속 코스(4 m/s)에서 hold에서야 0을 주면 멈추는 데 2.7 m가 필요해 막힌 곳을 넘는다
-    approach_decel: 2.5           # [m/s^2]
+    approach_decel: 1.8           # [m/s^2]
     handoff_time: 0.5             # [s]
     rejoin_margin: 0.5            # [m]
     rejoin_lateral: 0.20          # [m]
@@ -78,7 +78,7 @@ lap_planner:
     # (기본값 0.15 / 경로 생성 여유 0.10 / 0.04면 0.59 m 이상 필요해 실제 박스 크기에서 B' 배치도 막혔다.
     #  박스 쪽 0.07이면 S자 회피의 추종 오차 5~8 cm 때문에 박스 옆을 지나다 1 cm까지 붙어 멈췄다)
     # 벽은 지도에 있어 위치가 정확하므로 박스 쪽보다 작게 둔다.
-    detour_obstacle_margin: 0.10  # [m]
+    detour_obstacle_margin: 0.07  # [m]
     detour_wall_margin: 0.05      # [m]
     detour_cell_pad: 0.02         # [m]
     # 회피 경로를 버리는 기준 = 반폭 + 0.02 (실제로 닿을 거리). 계획 여유 0.27 m와 10 cm 차이를 둔다.

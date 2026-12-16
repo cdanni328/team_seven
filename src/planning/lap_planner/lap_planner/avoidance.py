@@ -60,7 +60,7 @@ class LocalAvoidance:
                  accept_lateral=0.20, curvature_ratio=1.0, detour_speed=1.0, detour_l1=0.3,
                  obstacle_margin=0.15, wall_margin=None, cell_pad=0.04, block_margin=None, obstacle_depth=0.0,
                  rejoin_distance=1.8, body=None, cluster_gap=0.5, opt_timeout=0.15, detour_speed_ratio=None,
-                 accept_heading_deg=15.0):
+                 accept_heading_deg=30.0):
         """lookahead: 경로 앞 이 거리 안의 미지 물체로 회피를 계획한다 [m].
         leads: 회피 경로가 가장 가까운 물체보다 이만큼 앞에서부터 휘기 시작한다 [m], 차례로 시도한다. 물체보다
         훨씬 앞의 코너까지 회피 구간에 넣으면 조향 한계를 넘어 계획이 실패한다 (track_1202 첫 코너 뒤 박스).
