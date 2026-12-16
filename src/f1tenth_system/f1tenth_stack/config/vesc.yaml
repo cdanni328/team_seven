@@ -4,7 +4,8 @@
     # erpm (electrical rpm) = speed_to_erpm_gain * speed (meters / second) + speed_to_erpm_offset
     # team_seven 차량 보정 (11/24~11/29 측정, 최종 11/29 줄자): 6.125 m 직진 vs odom 6.116 m, 오차 -0.1%
     # (기어비 9.5, 굴림 지름 105.4 mm 계산값 3370과도 일치). 이전 값 4204 는 Miru 차량 값
-    speed_to_erpm_gain: 3448.0
+    # 12/16: 2 m 3회 및 5 m 2회의 거리로 보정 (사용 gain × 최종 odom 합산 / 실측거리 합산).
+    speed_to_erpm_gain: 3412.0
     speed_to_erpm_offset: 0.0
 
     # servo value (0 to 1) =  steering_angle_to_servo_gain * steering angle (radians) + steering_angle_to_servo_offset
@@ -13,7 +14,8 @@
     #   부호가 음수다(이전 Miru 값 +0.630 은 이 차에서 좌우가 반대). 양의 조향각 = 왼쪽.
     steering_angle_to_servo_gain: -0.85
     # VESC Tool 서보 시험 -> 바닥 직진 반복으로 맞춘 가운데 값 (이전 0.3953)
-    steering_angle_to_servo_offset: 0.453
+    # 5 m 오른쪽 편차 0.453에서 470 mm, 0.448에서 230 mm로 측정해 중앙값 보정.
+    steering_angle_to_servo_offset: 0.443
 
     port: /dev/sensors/vesc
     duty_cycle_min: 0.0
@@ -22,8 +24,8 @@
     current_max: 40.0  # team_seven: 실측 전 시작값 (Miru 100.0). 보정 후 필요하면 올림
     brake_min: -20000.0
     brake_max: 200000.0
-    speed_min: -15000.0  # team_seven: 안전 상한 (Miru -100000). gain 3448 기준 약 4.35 m/s
-    speed_max: 15000.0  # team_seven: 안전 상한 (Miru 100000). gain 3448 기준 약 4.35 m/s. 더 빠르게 달릴 때 올림
+    speed_min: -15000.0  # team_seven: 안전 상한 (Miru -100000). gain 3412 기준 약 4.40 m/s
+    speed_max: 15000.0  # team_seven: 안전 상한 (Miru 100000). gain 3412 기준 약 4.40 m/s. 더 빠르게 달릴 때 올림
     position_min: 0.0
     position_max: 0.0
     # 서보 기계적 끝 0.07 / 0.87 에서 여유 0.02. 최대 조향각 약 좌 0.41 / 우 0.45 rad

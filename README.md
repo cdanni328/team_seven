@@ -263,9 +263,9 @@ VESC, 조이스틱, ackermann_mux가 함께 실행된다. 자율주행 노드는
 `src/f1tenth_system/f1tenth_stack/config/vesc.yaml`에서 실측하며 고친다.
 
 주의:
-- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`은 차량별로 확인한다. 이 저장소의 team_seven 보정값은 속도 gain 3448, 조향 gain −0.85, offset 0.453이다.
+- `vesc.yaml`의 조향 gain/offset, `servo_min/max`, `speed_to_erpm_gain`은 차량별로 확인한다. 이 저장소의 team_seven 보정값은 속도 gain 3412, 조향 gain −0.85, offset 0.443이다.
   보정 기록은 같은 파일의 주석을 참고한다.
-- 안전 시작값만 미리 낮춰 두었다: `current_max` 40 A, `speed_min/max` ±15000 ERPM(저장소 설정 3448 기준 약 4.35 m/s),
+- 안전 시작값만 미리 낮춰 두었다: `current_max` 40 A, `speed_min/max` ±15000 ERPM(저장소 설정 3412 기준 약 4.40 m/s),
   `joy_teleop.yaml` 조이스틱 최고 속도 0.8 m/s. 보정 후 속도를 올릴 때 함께 올린다.
 - 직진 거리 테스트(`speed_to_erpm_gain` 보정, bringup 실행 중 다른 터미널에서, 조이스틱 deadman 대기):
   ```bash
