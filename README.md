@@ -5,6 +5,49 @@ F1TENTH 대회용 `Miru_reference`에서 차량 구동에 필요한 부분만 �
 프로젝트 계획은 [docs/프로젝트_진행계획서.md](docs/프로젝트_진행계획서.md)(미션 공지 반영), 인지·판단 구현 명세는
 [docs/구현명세서.md](docs/구현명세서.md), 차량 보정·패키지 상세는 [docs/자동차공학실험_계획서.md](docs/자동차공학실험_계획서.md) 참고.
 
+## last_checkpoint: 12월 17일 실차 주행 재현 (NoMachine)
+
+12월 17일 실차에서 잘 달린 상태를 그대로 남긴 브랜치다. 코드·설정은 `exp-seonmin-1217`(`67d253f`)에
+서보 오프셋 0.453을 더한 것이고, 코스는 `last` 브랜치의 12/17 덕트 30 코스 경로를 최고 2.5 m/s로 낮춘
+`maps/last_1217_duct30_course_2p5mps.zip`이다(2.5 m/s 초과 구간만 2.5로 자름, 평균 2.26 m/s).
+같은 경로의 최고 3.0 m/s 버전은 `maps/last_1217_duct30_course_3mps.zip`이다.
+
+Jetson에서는 `~/team_seven-new-220eee9` 폴더가 이 브랜치로 빌드돼 있다. 모든 명령은 NoMachine 화면 안의
+터미널에서 실행한다(SSH 터미널에서는 RViz 창이 뜨지 않는다). 다른 폴더의 `install/setup.bash`를 이미 불러온
+터미널은 쓰지 말고 새 터미널을 연다.
+
+**0. 다른 폴더·다른 컴퓨터에서 처음 받을 때만**
+
+```sh
+git fetch origin && git switch last_checkpoint && git pull --ff-only origin last_checkpoint &&
+source /opt/ros/humble/setup.bash &&
+colcon build --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
+```
+
+**1. 주행** 차량을 매핑 때의 출발 위치·진행 방향에 놓고 조이스틱을 STOP에 둔 채 실행한다.
+
+```sh
+cd ~/team_seven-new-220eee9 &&
+source /opt/ros/humble/setup.bash &&
+source install/setup.bash &&
+ros2 launch course_bringup race_launch.py \
+  profile:=premapped use_slam:=true use_rviz:=true require_joystick:=true \
+  course_file:="$PWD/maps/last_1217_duct30_course_2p5mps.zip"
+```
+
+**2. 출발 전 확인** NoMachine에서 새 터미널을 열어 실행한다. 첫 줄이 `True`, 둘째 줄이 `data: true`여야 한다.
+
+```sh
+cd ~/team_seven-new-220eee9 &&
+source /opt/ros/humble/setup.bash &&
+source install/setup.bash &&
+ros2 param get /mode_manager require_joystick &&
+ros2 topic echo /track_slam/localization_ok --once
+```
+
+RViz에서 스캔과 지도가 겹치는지 확인한 뒤 조이스틱으로 AUTONOMOUS를 선택한다. 멈출 때는 조이스틱 STOP.
+위치가 틀어지면 RViz의 **2D Pose Estimate**로 지도 위 실제 위치를 클릭하고 진행 방향으로 드래그한다.
+
 ## 수동 사전 매핑과 첫 바퀴부터 MAP 추종
 
 차량 워크스페이스를 빌드하고 `install/setup.bash`(zsh에서는 `install/setup.zsh`)를 불러온 뒤 사용한다.

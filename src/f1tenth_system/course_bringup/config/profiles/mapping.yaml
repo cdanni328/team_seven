@@ -10,6 +10,7 @@ mode_manager:
     wait_for_repeat: true
 track_slam:
   ros__parameters:
+    lidar_only_mapping: true  # 자세·루프 정합은 원본 LiDAR, 차선은 경로용 격자에 별도 반영
     separate_sensor_layers: true
     course_mode: mapping
     continuous_mapping: true

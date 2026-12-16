@@ -230,7 +230,14 @@ public:
       initial_pose_sub_ = create_subscription<InitialPose>(
         "/initialpose", 10, [this](InitialPose::ConstSharedPtr msg) {on_initial_pose(*msg);});
     }
-    if (separate_layers_) {
+    lidar_only_mapping_ = course_mode == "mapping" && separate_layers_ &&
+      declare_parameter("lidar_only_mapping", false);
+    if (lidar_only_mapping_) {
+      scan_sub_ = create_subscription<LaserScan>(
+        "/scan", rclcpp::SensorDataQoS().keep_last(2),
+        [this](LaserScan::ConstSharedPtr scan) {on_scan(*scan, scan.get());});
+      RCLCPP_INFO(get_logger(), "Mapping pose: raw /scan + odometry; camera lanes stored separately");
+    } else if (separate_layers_) {
       raw_filter_.subscribe(this, "/scan", rmw_qos_profile_sensor_data);
       fused_filter_.subscribe(this, scan_topic, rmw_qos_profile_sensor_data);
       scan_pair_ = std::make_unique<ScanPair>(raw_filter_, fused_filter_, 12);
@@ -798,6 +805,13 @@ private:
     std::vector<bool> lane_mask(msg.info.width * msg.info.height);
     for (const auto & point : map.lanes) {
       const auto cell = grid->WorldToGrid(point);
+      if (lidar_only_mapping_) {
+        // Rasterize actual lane samples onto the planning grid after pose optimization.
+        if (grid->IsValidGridIndex(cell)) {
+          lane_mask[cell.GetY() * msg.info.width + cell.GetX()] = true;
+        }
+        continue;
+      }
       for (int y = cell.GetY() - 1; y <= cell.GetY() + 1; ++y) {
         for (int x = cell.GetX() - 1; x <= cell.GetX() + 1; ++x) {
           if (grid->IsValidGridIndex({x, y})) {
@@ -811,7 +825,9 @@ private:
       const auto * row = grid->GetDataPointer() + y * grid->GetWidthStep();
       for (int x = 0; x < grid->GetWidth(); ++x) {
         const auto cell = row[x];
-        if (cell == karto::GridStates_Occupied && lane_mask[y * msg.info.width + x]) {
+        const bool lane = lane_mask[y * msg.info.width + x] &&
+          (lidar_only_mapping_ || cell == karto::GridStates_Occupied);
+        if (lane) {
           geometry_msgs::msg::Point center;
           center.x = origin.GetX() + (x + 0.5) * resolution_;
           center.y = origin.GetY() + (y + 0.5) * resolution_;
@@ -819,7 +835,7 @@ private:
           lanes.cells.push_back(center);
         }
         msg.data.push_back(
-          cell == karto::GridStates_Occupied ? 100 : cell == karto::GridStates_Free ? 0 : -1);
+          (cell == karto::GridStates_Occupied || lane) ? 100 : cell == karto::GridStates_Free ? 0 : -1);
       }
     }
     if ((frozen_ || build_snapshot) && course_pub_) {
@@ -910,6 +926,7 @@ private:
   std::array<std::deque<Path::ConstSharedPtr>, 2> paths_;
   std::vector<SensorHits> keyframe_hits_;
   bool separate_layers_ = false;
+  bool lidar_only_mapping_ = false;
   LocalizedRangeScanVector keyframes_;
   LocalizedRangeScanVector start_chain_;
   Pose2 map_from_odom_;

@@ -13,7 +13,7 @@
     #   부호가 음수다(이전 Miru 값 +0.630 은 이 차에서 좌우가 반대). 양의 조향각 = 왼쪽.
     steering_angle_to_servo_gain: -0.85
     # VESC Tool 서보 시험 -> 바닥 직진 반복으로 맞춘 가운데 값 (이전 0.3953)
-    steering_angle_to_servo_offset: 0.443
+    steering_angle_to_servo_offset: 0.453
 
     port: /dev/sensors/vesc
     duty_cycle_min: 0.0
