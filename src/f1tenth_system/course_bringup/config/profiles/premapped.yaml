@@ -91,7 +91,7 @@ lap_planner:
     detour_rejoin_distance: 2.5   # [m]
     # 차체(뒷축 기준 뒤 0.08 m, 앞 0.40 m) 모서리와 벽·박스 사이도 위 여유(벽 0.05 / 박스 0.10) 이상인지 검사한다.
     # 경로 점만 보면 급한 코너에서 앞부분이 바깥으로 휘어 나가 안쪽 벽에 닿는 경로를 만들었다
-    detour_body_front: 0.40       # [m]
+    detour_body_front: 0.43       # [m]
     detour_body_rear: 0.08        # [m]
     # 진행 방향으로 이보다 떨어진 박스는 피할 방향을 따로 정한다 (지그재그 배치, 1204_1756) [m]
     detour_cluster_gap: 0.5       # [m]
