@@ -20,6 +20,16 @@ source /opt/ros/humble/setup.bash &&
 colcon build --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
+**장애물 배치와 속도를 선택해 주행**하려면 위 업데이트·빌드가 끝난 뒤 젯슨 SSH 터미널에서 다음과 같이 실행한다. 차량을 매핑 출발 위치에 정렬하고 조이스틱을 STOP에 둔다. 실행 후에는 아래 3번의 정합 확인을 거쳐 AUTONOMOUS를 선택한다.
+
+```sh
+cd ~/team_seven && ./scripts/drive_route.sh right_left 2.5
+```
+
+첫 인자는 **진행 방향에서 첫 번째·두 번째 박스를 각각 어느 쪽으로 지나는지** 나타낸다. `left_left`, `left_right`, `right_left`, `right_right` 중 실제 배치에 해당하는 경로를 고른다. 두 번째 인자는 글로벌 목표 속도 상한으로 `2`, `2.5`, `3`, `3.5`, `4` m/s 중 하나다. 경로와 박스 위치는 [비교 그림](maps/duct_obstacle_routes/routes.png)과 [배치 좌표](maps/duct_obstacle_routes/placements.yaml)에서 확인할 수 있다.
+
+각 조합은 코너 곡률과 가감속 한계를 적용한 별도 코스 ZIP을 사용한다. 4 m/s 버전의 실제 최고 목표 속도는 약 3.78 m/s다. SQP 회피 상한은 적용된 경로 최고 목표 속도의 80%, Disparity 상한은 입력 속도의 37.5%다. 아래 2번은 기본 중앙 경로를 실행하는 명령이다.
+
 **2. 주행할 때마다** 차량을 매핑 때의 출발 위치와 진행 방향에 맞추고 조이스틱을 STOP에 둔 채 실행한다.
 
 ```sh

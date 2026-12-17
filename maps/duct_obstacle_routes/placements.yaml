@@ -1,0 +1,28 @@
+- scenario: right_right
+  obstacles_m_deg: -4.241878,-1.589859,19.860948;-1.540437,-0.927236,2.887869
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.079
+  sampled_body_box_margin_m: 0.101
+- scenario: left_left
+  obstacles_m_deg: -2.529455,-1.477204,-1.328807;-0.232157,-0.640921,53.914013
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.172
+  sampled_body_box_margin_m: 0.155
+- scenario: right_left
+  obstacles_m_deg: -4.339976,-1.585488,28.209445;-1.268707,-1.111439,-1.348920
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.075
+  sampled_body_box_margin_m: 0.131
+- scenario: left_right
+  obstacles_m_deg: -2.429258,-1.462916,38.937759;-0.252730,-0.272388,48.173563
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.164
+  sampled_body_box_margin_m: 0.156

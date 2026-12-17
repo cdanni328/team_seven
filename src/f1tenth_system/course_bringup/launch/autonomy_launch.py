@@ -18,7 +18,7 @@ import os
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, GroupAction, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution, PythonExpression
@@ -51,14 +51,26 @@ def generate_launch_description():
         "'.lower() == 'true' else '", os.path.join(rviz_dir, 'lane_check.rviz'), "'"])
 
     def node(pkg, exe, name, condition=None, extra=None):
-        return Node(package=pkg, executable=exe, name=name, output='screen',
-                    parameters=[cfg(pkg), sim, profile] + ([extra] if extra else []), condition=condition)
+        parameters = [cfg(pkg), sim, profile] + ([extra] if extra else [])
+        speed_keys = {'lap_planner': ('v_cap', 1.0), 'duct_follower': ('max_speed', 0.375),
+                      'mode_manager': ('duct_speed_limit', 0.375)}
+        def launch_node(context):
+            settings = list(parameters)
+            speed = LaunchConfiguration('route_speed').perform(context)
+            if speed and name in speed_keys:
+                key, ratio = speed_keys[name]
+                settings.append({key: float(speed) * ratio})
+            return [Node(package=pkg, executable=exe, name=name, output='screen',
+                         parameters=settings)]
+        return OpaqueFunction(function=launch_node, condition=condition)
 
     joy_guard = {'require_joystick': ParameterValue(LaunchConfiguration('require_joystick'), value_type=bool)}
 
     joy_guard['reverse_extra_distance'] = ParameterValue(LaunchConfiguration('reverse_extra_distance'), value_type=float)
 
     return LaunchDescription([
+        DeclareLaunchArgument('route_speed', default_value='', choices=['', '2', '2.5', '3', '3.5', '4'],
+                              description='장애물 코스의 글로벌 속도 상한 [m/s]'),
         DeclareLaunchArgument('planner_scan_range', default_value='4.0'),
         DeclareLaunchArgument('early_duct_handoff', default_value='false'),
         DeclareLaunchArgument('detour_corner_extension', default_value='0.0'),
