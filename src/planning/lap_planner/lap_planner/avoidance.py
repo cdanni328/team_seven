@@ -116,6 +116,8 @@ class LocalAvoidance:
         self.block_limit = params.car_half_width + (base.p.obstacle_margin if block_margin is None else block_margin)
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.future = None
+        self.pending_obstacle_end_s = None
+        self.failed_obstacle_end_s = None
         self.detour = None
         self.entry_s = self.exit_distance = 0.0
         self.retry_after = 0.0
@@ -142,6 +144,7 @@ class LocalAvoidance:
     def update(self, now, xy, scan, yaw=None):
         """→ (따라갈 추종기, 상태 'clear' / 'detour' / 'blocked').
         xy와 yaw는 지도 좌표의 뒷축 위치와 방향 [rad]. scan은 같은 좌표계의 스캔 점 (N,2)."""
+        self.failed_obstacle_end_s = None
         base = self.base
         station, _, _ = self.station(xy)
         self.block_distance = self.obstacle_end_s = None
@@ -180,6 +183,7 @@ class LocalAvoidance:
                     return candidate, 'detour'
                 else:
                     self.failure_note = 'SQP 경로 버림: 새 스캔에서 회피 경로도 막힘'
+            self.failed_obstacle_end_s = self.pending_obstacle_end_s
 
         if self.detour is not None:
             block, near = self.blocking(self.detour, xy, points)
@@ -199,6 +203,7 @@ class LocalAvoidance:
             pose = None if yaw is None else (xy[0], xy[1], yaw)
             # 계산 중 이동할 수 있으므로 완료 후 추가로 기다리지 않는다. 한 스캔 주기마다 최대 한 번.
             self.retry_after = now + 0.05
+            self.pending_obstacle_end_s = self.obstacle_end_s
             self.future = self.executor.submit(self.plan, station, points, idx, ahead, hit, pose)
         return follow, 'blocked'
 

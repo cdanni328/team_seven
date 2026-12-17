@@ -79,7 +79,8 @@ class OdomFallback:
             self.stop_required = True
             return None, False, '지도 재정합 대기'
         elapsed = now - self.matched_at
-        if not 0.0 <= elapsed < self.max_time or self.distance >= self.max_distance:
+        if (elapsed < 0.0 or (self.max_time != 0 and elapsed >= self.max_time)
+                or (self.max_distance != 0 and self.distance >= self.max_distance)):
             self.stop_required = True
             return None, False, f'오도메트리 주행 한도 도달 ({elapsed:.2f} s, {self.distance:.2f} m)'
         return self.correction, True, ''
@@ -114,7 +115,7 @@ class PremappedSupervisor:
 
     def step(self, now, ready, status, block_distance, obstacle_end_s, speed, station, lateral,
              heading_error, lap_length, not_ready_reason='', can_move=True, stuck_end_s=None,
-             allow_disparity=True, early_gap=False):
+             allow_disparity=True, early_gap=False, failed_obstacle_end_s=None):
         """→ (상태, 속도 상한 [m/s], 상태가 바뀌었으면 이유 문자열 아니면 None).
         ready: 위치 추정·스캔이 유효한지. status: LocalAvoidance 상태 ('clear' / 'detour' / 'blocked').
         speed: 실측 속도. station/lateral/heading_error: 원래 경로 기준 진행 거리, 횡오차, 방향 차이 [rad].
@@ -144,6 +145,14 @@ class PremappedSupervisor:
                     abs(math.degrees(heading_error)) < p.rejoin_heading_deg:
                 return self._set(MAP, f'장애물을 지나 경로 복귀 (횡오차 {lateral:+.2f} m) → MAP', before, inf=True)
             return DISPARITY, 0.0, None
+
+        # A completed, rejected plan still refers to its original obstacle even
+        # when the current scan briefly labels the centerline clear.
+        if (allow_disparity and can_move and status != 'detour' and failed_obstacle_end_s is not None
+                and self._progress(station, failed_obstacle_end_s, lap_length) < p.rejoin_margin):
+            self.stopped_since = None
+            self.end_s = failed_obstacle_end_s
+            return self._set(DISPARITY, 'SQP 회피 경로 생성 실패 → Disparity', before)
 
         if abs(speed) < p.handoff_speed and can_move and allow_disparity:
             self.stopped_since = now if self.stopped_since is None else self.stopped_since

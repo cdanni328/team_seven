@@ -24,7 +24,7 @@ from geometry_msgs.msg import Point, PoseStamped
 from nav_msgs.msg import OccupancyGrid, Odometry, Path
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import Bool, Header, Int32, String
@@ -200,7 +200,12 @@ class LapPlanner(Node):
         self.build_lock = threading.Lock()
 
         # Saved-course decisions use the latest absolute odometry pose.
-        self.create_subscription(Odometry, '/odom', self.on_odom, 1 if self.course_mode == 'saved' else 20)
+        if self.course_mode == 'saved':
+            # Service absolute poses independently of expensive scan and planning callbacks.
+            qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+            self.tf_node.create_subscription(Odometry, '/odom', self.on_odom, qos)
+        else:
+            self.create_subscription(Odometry, '/odom', self.on_odom, 20)
         self.create_subscription(AckermannDriveStamped, '/drive', self.on_drive, 20)
         self.create_subscription(String, '/mode', self.on_mode, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -606,9 +611,11 @@ class LapPlanner(Node):
         scan_ok = self.scan_xy is not None and 0 <= scan_age < self.scan_max_age
         odom = None
         odom_age = math.inf
-        if self.odom_sample is not None:
-            stamp, sample = self.odom_sample
-            odom_age = self.age_since(now_ros, stamp)
+        odom_sample = self.odom_sample
+        if odom_sample is not None:
+            stamp, sample = odom_sample
+            # The input thread can receive a newer pose after this control tick starts.
+            odom_age = self.age_since(self.get_clock().now(), stamp)
             if 0 <= odom_age < self.odom_max_age:
                 odom = sample
         if odom is None and not self.odom_fallback.lost:
@@ -619,12 +626,13 @@ class LapPlanner(Node):
         loc_fresh = 0 <= loc_age < self.localization_max_age
         pose_fresh = pose is not None and pose[3] < self.localization_max_age
         if self.localization_ok and loc_fresh and pose_fresh:
-            correction = self.map_correction(now_ros)
+            correction = self.map_correction()
             matched_at = self.localization_stamp.nanoseconds * 1e-9
         stopped = abs(self.speed) <= sup.p.handoff_speed
         replan = self.odom_fallback.lost and (sup.state == STOP or stopped)
-        can_fallback = (not self.stop_on_localization_loss and loc_fresh and pose_fresh and scan_ok
-                        and sup.state in (MAP, APPROACH) and self.control_source in ('map', 'approach'))
+        # Scan readiness gates motion below. A transient scan STOP must not latch
+        # out valid odometry after scans resume. Track limits throughout the pause.
+        can_fallback = not self.stop_on_localization_loss and loc_fresh
         correction, using_odom, why = self.odom_fallback.step(
             now, odom, correction, matched_at, can_fallback, stopped)
         ready = correction is not None and scan_ok
@@ -634,7 +642,7 @@ class LapPlanner(Node):
                    f'스캔 {received_age:.2f} s 동안 수신 없음')
         elif not loc_fresh:
             why = f'위치 추정 상태 {loc_age:.2f} s 동안 수신 없음'
-        elif not pose_fresh:
+        elif not pose_fresh and not using_odom:
             why = 'TF map→base_link 없음 또는 오래됨'
         if using_odom != self.using_odom_fallback:
             if using_odom:
@@ -670,7 +678,8 @@ class LapPlanner(Node):
         state, cap, changed = sup.step(now, ready, status, av.block_distance, av.obstacle_end_s, self.speed,
                                        station, lateral, heading, self.tracker.L, why,
                                        can_move=self.control_source != 'joy_hold', stuck_end_s=stuck_end,
-                                       allow_disparity=not using_odom, early_gap=early_gap)
+                                       allow_disparity=not using_odom, early_gap=early_gap,
+                                       failed_obstacle_end_s=av.failed_obstacle_end_s if ready else None)
         if changed:
             self.get_logger().info(f'[premapped] → {state}: {changed}')
             if state != DISPARITY and self.selected_tracker is not None:
@@ -705,13 +714,13 @@ class LapPlanner(Node):
     def age_since(now_ros, stamp):
         return (now_ros - stamp).nanoseconds * 1e-9 if stamp is not None else math.inf
 
-    def map_correction(self, now_ros):
+    def map_correction(self):
         try:
             tf = self.tf_buffer.lookup_transform(self.map_frame, self.odom_frame, Time())
         except TransformException:
             return None
         stamp = Time.from_msg(tf.header.stamp)
-        if not 0 <= self.age_since(now_ros, stamp) < self.localization_max_age:
+        if not 0 <= self.age_since(self.get_clock().now(), stamp) < self.localization_max_age:
             return None
         # 재정합 신호가 새 지도 보정보다 먼저 도착할 수 있다. 다음 TF까지 기존 보정을 유지한다.
         if (self.odom_fallback.lost and self.correction_not_before is not None

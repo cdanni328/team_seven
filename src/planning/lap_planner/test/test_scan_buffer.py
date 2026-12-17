@@ -51,6 +51,6 @@ def test_repeated_localization_heartbeat_allows_new_tf_after_recovery():
     clock.now = lambda: Time(seconds=1.2, clock_type=ClockType.ROS_TIME)
     LapPlanner.on_localization(state, Bool(data=True))
     tf.header.stamp = Time(seconds=.99).to_msg()
-    assert LapPlanner.map_correction(state, clock.now()) is None
+    assert LapPlanner.map_correction(state) is None
     tf.header.stamp = Time(seconds=1.1).to_msg()
-    assert LapPlanner.map_correction(state, clock.now()) == (0., 0., 0.)
+    assert LapPlanner.map_correction(state) == (0., 0., 0.)

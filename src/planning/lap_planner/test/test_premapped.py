@@ -172,3 +172,24 @@ def test_early_gap_handoff_requires_motion_localization_and_blocked_route():
     sup = PremappedSupervisor()
     step(sup, .1, 'blocked', block=1.4, end=3.1)
     assert tick(status='detour') == MAP
+
+
+def test_unlimited_dead_reckoning_keeps_sensor_and_recovery_checks():
+    fallback = OdomFallback(0., 0., 0.20, math.radians(10))
+    correction = (0., 0., 0.)
+    assert fallback.step(0., correction, None, None, True, True)[0] is None
+    fallback.step(1., correction, correction, 1., True, True)
+    pose = (30., 0., 0.)
+    assert fallback.step(61., pose, None, None, True, False) == (correction, True, '')
+    assert fallback.step(62., None, None, None, True, False)[0] is None
+    assert fallback.step(63., pose, correction, 63., True, True) == (correction, False, '')
+
+@pytest.mark.parametrize('status', ['clear', 'blocked'])
+def test_failed_plan_hands_off_while_moving_even_if_scan_flickers(status):
+    sup = PremappedSupervisor()
+    step(sup, 0.)
+    assert step(sup, .1, 'blocked', block=3., end=8., speed=1.5, station=5.)[0] == APPROACH
+    assert sup.step(.2, True, status, None, None, 1.5, 5.1, 0., 0., L,
+                    failed_obstacle_end_s=8.)[0] == DISPARITY
+    assert step(sup, .3, 'clear', station=5.3)[0] == DISPARITY
+    assert step(sup, 2., 'clear', station=8.6)[0] == MAP

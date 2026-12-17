@@ -47,8 +47,8 @@ lap_planner:
     # 스캔·odom·정합 상태 메시지가 끊기거나 주행 한도에 도달하면 정지한다.
     stop_on_localization_loss: false
     odom_max_age: 0.20             # [s] /odom 메시지 최대 나이
-    odom_fallback_time: 1.0        # [s] 마지막 유효 정합부터
-    odom_fallback_distance: 0.80   # [m] 마지막 유효 정합부터 누적 이동 거리
+    odom_fallback_time: 0.0        # [s] 0이면 시간 제한 없음
+    odom_fallback_distance: 0.0   # [m] 0이면 거리 제한 없음
     odom_recovery_max_shift: 0.20  # [m] 주행 중 적용할 수 있는 재정합 위치 보정 상한
     odom_recovery_max_heading_deg: 10.0  # [deg] 주행 중 적용할 수 있는 방향 보정 상한
     # 회피 경로가 없으면 SQP를 재시도하며 접근한다. 정지 상태에서 handoff_time이 지나면
