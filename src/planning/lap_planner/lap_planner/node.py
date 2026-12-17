@@ -165,7 +165,15 @@ class LapPlanner(Node):
         self.fsm = LapFSM(self.enable_repeat, f('start_speed', 0.3))
 
         self.tf_buffer = Buffer()
-        self.tf_listener = TransformListener(self.tf_buffer, self)
+        self.tf_node = None
+        if self.course_mode == 'saved':
+            # The stamped scan needs both odom→base and map→odom history.
+            # Service /tf independently while the planner processes a control tick.
+            tf_name = self.get_name() + '_tf'
+            self.tf_node = Node(tf_name, namespace=self.get_namespace(), context=self.context,
+                                cli_args=['--ros-args', '-r', '__node:=' + tf_name],
+                                start_parameter_services=False)
+        self.tf_listener = TransformListener(self.tf_buffer, self.tf_node or self)
 
         self.speed = 0.0
         self.steer = 0.0
@@ -190,7 +198,8 @@ class LapPlanner(Node):
         self.build_out = None                # (ok, result or reason)
         self.build_lock = threading.Lock()
 
-        self.create_subscription(Odometry, '/odom', self.on_odom, 20)
+        # Saved-course decisions use the latest absolute odometry pose.
+        self.create_subscription(Odometry, '/odom', self.on_odom, 1 if self.course_mode == 'saved' else 20)
         self.create_subscription(AckermannDriveStamped, '/drive', self.on_drive, 20)
         self.create_subscription(String, '/mode', self.on_mode, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -198,8 +207,9 @@ class LapPlanner(Node):
         self.create_subscription(Path, '/track_slam/reference', self.on_reference, latched)
         self.create_subscription(Bool, '/track_slam/localization_ok', self.on_localization, 10)
         self.create_subscription(LaserScan, scan_topic, self.on_scan, qos_profile_sensor_data)
-        self.create_subscription(Path, '/lane/left_path', lambda msg: self.on_lane_path(1, msg), 10)
-        self.create_subscription(Path, '/lane/right_path', lambda msg: self.on_lane_path(-1, msg), 10)
+        if self.course_mode != 'saved':
+            self.create_subscription(Path, '/lane/left_path', lambda msg: self.on_lane_path(1, msg), 10)
+            self.create_subscription(Path, '/lane/right_path', lambda msg: self.on_lane_path(-1, msg), 10)
         self.pub_path = self.create_publisher(Path, '/lap_planner/path', latched)
         self.pub_rec = self.create_publisher(Path, '/lap_planner/recorded_path', QoSProfile(depth=1))
         self.pub_state = self.create_publisher(String, '/lap_planner/state', 10)
@@ -252,7 +262,7 @@ class LapPlanner(Node):
                 self.get_logger().info(f'저장 코스 로드 완료: {len(path)}개 웨이포인트, {self.course_file}')
 
         self.tick = 0
-        self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0}   # 5 s 로그 사이 최대값: 주기 처리 시간, 스캔·위치 추정 나이
+        self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0, 'odom': 0.0}   # 5 s 로그 사이 최대값: 주기 처리 시간, 스캔·위치 추정 나이
         self.t_last_slow = 0.0
         self.t_last_tfwarn = 0.0
         self.active_time = 0.0
@@ -597,6 +607,7 @@ class LapPlanner(Node):
             odom_age = self.age_since(now_ros, stamp)
             if 0 <= odom_age < self.odom_max_age:
                 odom = sample
+        self.diag['odom'] = max(self.diag['odom'], odom_age)
         correction = None
         matched_at = None
         loc_fresh = 0 <= loc_age < self.localization_max_age
@@ -806,8 +817,8 @@ class LapPlanner(Node):
                 d = self.diag
                 self.get_logger().info(
                     f'[premapped] {self.supervisor.state} ({self.supervisor.reason}) | 최근 최대: '
-                    f'주기 처리 {d["step"] * 1e3:.0f} ms, 스캔 나이 {d["scan"]:.2f} s, 위치 추정 나이 {d["loc"]:.2f} s')
-                self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0}
+                    f'주기 처리 {d["step"] * 1e3:.0f} ms, odom 나이 {d["odom"]:.2f} s, 스캔 나이 {d["scan"]:.2f} s, 위치 추정 나이 {d["loc"]:.2f} s')
+                self.diag = {'step': 0.0, 'scan': 0.0, 'loc': 0.0, 'odom': 0.0}
             elif st == REPEAT and self.tracker is not None and self.tick % int(5 * self.rate_hz) < self.rate_hz:
                 self.get_logger().info(
                     f'[REPEAT] {"사용" if self.tracker.active else "대기"} ({self.tracker.reason}), '
@@ -832,11 +843,29 @@ def main():
     # 주기 처리(CPU 10 ms 안팎)가 100~300 ms 걸리고, MAP 명령이 끊기거나(cmd_timeout) 입력이 밀렸다.
     executor = SingleThreadedExecutor()
     executor.add_node(node)
+    tf_executor = None
+    if node.tf_node is not None:
+        tf_executor = SingleThreadedExecutor(context=node.context)
+        tf_executor.add_node(node.tf_node)
+
+        def spin_tf():
+            try:
+                tf_executor.spin()
+            except ExternalShutdownException:
+                pass
+
+        tf_thread = threading.Thread(target=spin_tf, name='lap_planner_tf')
+        tf_thread.start()
     try:
         executor.spin()
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if tf_executor is not None:
+            tf_executor.shutdown()
+            tf_thread.join()
+            tf_executor.remove_node(node.tf_node)
+            node.tf_node.destroy_node()
         if node.avoidance is not None:
             node.avoidance.close()
         node.destroy_node()
