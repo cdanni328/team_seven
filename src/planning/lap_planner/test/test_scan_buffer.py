@@ -33,3 +33,24 @@ def test_latest_transformable_scan_and_expiry():
     ready.add(250)
     LapPlanner.update_saved_scan(state, stamp(750))
     assert state.scan_stamp == stamp(200) and not scans
+
+
+def test_repeated_localization_heartbeat_allows_new_tf_after_recovery():
+    from geometry_msgs.msg import TransformStamped
+    from std_msgs.msg import Bool
+
+    from rclpy.clock import ClockType
+    clock = SimpleNamespace(now=lambda: Time(seconds=1, clock_type=ClockType.ROS_TIME))
+    tf = TransformStamped()
+    tf.transform.rotation.w = 1.
+    state = SimpleNamespace(get_clock=lambda: clock, localization_ok=False,
+                            tf_buffer=SimpleNamespace(lookup_transform=lambda *args: tf),
+                            map_frame='map', odom_frame='odom', age_since=LapPlanner.age_since,
+                            odom_fallback=SimpleNamespace(lost=True), localization_max_age=0.5)
+    LapPlanner.on_localization(state, Bool(data=True))
+    clock.now = lambda: Time(seconds=1.2, clock_type=ClockType.ROS_TIME)
+    LapPlanner.on_localization(state, Bool(data=True))
+    tf.header.stamp = Time(seconds=.99).to_msg()
+    assert LapPlanner.map_correction(state, clock.now()) is None
+    tf.header.stamp = Time(seconds=1.1).to_msg()
+    assert LapPlanner.map_correction(state, clock.now()) == (0., 0., 0.)

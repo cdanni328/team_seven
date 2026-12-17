@@ -182,6 +182,7 @@ class LapPlanner(Node):
         self.reference_msg = None
         self.localization_ok = False
         self.localization_stamp = None
+        self.correction_not_before = None
         self.scan_xy = None
         self.scan_stamp = None
         self.pose_reset_stamp = None
@@ -364,8 +365,11 @@ class LapPlanner(Node):
         self.reference_msg = msg
 
     def on_localization(self, msg):
+        stamp = self.get_clock().now()
+        if msg.data and not self.localization_ok:
+            self.correction_not_before = stamp
         self.localization_ok = msg.data
-        self.localization_stamp = self.get_clock().now()
+        self.localization_stamp = stamp
 
     def display_observed(self, now, av):
         if now - self.last_observed_display < 0.1 or not self.pub_observed.get_subscription_count():
@@ -607,6 +611,8 @@ class LapPlanner(Node):
             odom_age = self.age_since(now_ros, stamp)
             if 0 <= odom_age < self.odom_max_age:
                 odom = sample
+        if odom is None and not self.odom_fallback.lost:
+            self.correction_not_before = now_ros
         self.diag['odom'] = max(self.diag['odom'], odom_age)
         correction = None
         matched_at = None
@@ -708,7 +714,8 @@ class LapPlanner(Node):
         if not 0 <= self.age_since(now_ros, stamp) < self.localization_max_age:
             return None
         # 재정합 신호가 새 지도 보정보다 먼저 도착할 수 있다. 다음 TF까지 기존 보정을 유지한다.
-        if self.odom_fallback.lost and stamp < self.localization_stamp:
+        if (self.odom_fallback.lost and self.correction_not_before is not None
+                and stamp < self.correction_not_before):
             return None
         t = tf.transform
         correction = (t.translation.x, t.translation.y, yaw_of(t.rotation))
