@@ -29,7 +29,9 @@ course="$workspace/maps/$directory/${route}_${speed}mps.zip"
 source /opt/ros/humble/setup.bash
 source "$workspace/install/setup.bash"
 echo "경로 $route · 글로벌 속도 상한 $speed m/s"
+rviz=false
+if [[ -n "${DISPLAY:-}" || -n "${WAYLAND_DISPLAY:-}" ]]; then rviz=true; fi
 exec ros2 launch course_bringup race_launch.py profile:=premapped \
     course_file:="$course" route_speed:="$speed" require_joystick:=true \
-    use_slam:=true use_rviz:=false planner_scan_range:=5.5 detour_lookahead:=5.0 \
+    use_slam:=true use_rviz:="$rviz" planner_scan_range:=5.5 detour_lookahead:=5.0 \
     detour_corner_extension:=1.8 early_duct_handoff:=true reverse_extra_distance:=0.30

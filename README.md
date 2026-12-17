@@ -26,7 +26,7 @@ colcon build --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_T
 export PATH="$HOME/team_seven/scripts:$PATH"
 ```
 
-조이스틱을 STOP에 두고 **모드와 속도**를 입력한다.
+NoMachine의 젯슨 터미널에서 조이스틱을 STOP에 두고 **모드와 속도**를 입력하면 RViz도 함께 열린다.
 
 ```sh
 lor 2.5
