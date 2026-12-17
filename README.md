@@ -20,15 +20,29 @@ source /opt/ros/humble/setup.bash &&
 colcon build --symlink-install --parallel-workers 2 --cmake-args -DCMAKE_BUILD_TYPE=Release
 ```
 
-**장애물 배치와 속도를 선택해 주행**하려면 위 업데이트·빌드가 끝난 뒤 젯슨 SSH 터미널에서 다음과 같이 실행한다. 차량을 매핑 출발 위치에 정렬하고 조이스틱을 STOP에 둔다. 실행 후에는 아래 3번의 정합 확인을 거쳐 AUTONOMOUS를 선택한다.
+**덕트 장애물 위치로 코스 선택** 업데이트와 빌드를 마친 뒤, 젯슨 SSH 터미널을 열 때 한 번 실행한다.
 
 ```sh
-cd ~/team_seven && ./scripts/drive_route.sh right_left 2.5
+export PATH="$HOME/team_seven/scripts:$PATH"
 ```
 
-첫 인자는 **진행 방향에서 첫 번째·두 번째 박스를 각각 어느 쪽으로 지나는지** 나타낸다. `left_left`, `left_right`, `right_left`, `right_right` 중 실제 배치에 해당하는 경로를 고른다. 두 번째 인자는 글로벌 목표 속도 상한으로 `2`, `2.5`, `3`, `3.5`, `4` m/s 중 하나다. 경로와 박스 위치는 [비교 그림](maps/duct_obstacle_routes/routes.png)과 [배치 좌표](maps/duct_obstacle_routes/placements.yaml)에서 확인할 수 있다.
+조이스틱을 STOP에 두고 **모드와 속도**를 입력한다.
 
-각 조합은 코너 곡률과 가감속 한계를 적용한 별도 코스 ZIP을 사용한다. 4 m/s 버전의 실제 최고 목표 속도는 약 3.78 m/s다. SQP 회피 상한은 적용된 경로 최고 목표 속도의 80%, Disparity 상한은 입력 속도의 37.5%다. 아래 2번은 기본 중앙 경로를 실행하는 명령이다.
+```sh
+lor 2.5
+```
+
+세 글자는 주행 순서대로 **첫 번째 코너 · 직선 중간 · 두 번째 코너**의 장애물 위치다. 진행 방향에서 박스가 왼쪽이면 `l`, 오른쪽이면 `r`, 그 위치가 비었으면 `o`다. 예를 들어 `lor`는 첫 코너 왼쪽과 두 번째 코너 오른쪽, `lro`는 첫 코너 왼쪽과 직선 오른쪽, `oll`은 직선 왼쪽과 두 번째 코너 왼쪽에 박스가 있는 배치다.
+
+| 비어 있는 위치 | 모드 |
+|---|---|
+| 첫 코너 | `oll`, `olr`, `orl`, `orr` |
+| 직선 중간 | `lol`, `lor`, `rol`, `ror` |
+| 두 번째 코너 | `llo`, `lro`, `rlo`, `rro` |
+
+최종 지도에서 세 기준점은 각각 약 (−5.35, −1.47), (−2.28, −1.25), (1.04, 0.80) m로 잡았다. 공통 배치 가정은 28 × 20 cm 박스의 중심이 해당 위치의 기존 경로에서 좌우 24 cm 떨어지고 긴 변이 경로 진행 방향과 평행한 것이다.
+
+속도는 `2`, `2.5`, `3`, `3.5`, `4` m/s 중 선택한다. 각 값은 글로벌 목표 속도의 상한이며 코너에서는 곡률·가감속 한계를 적용한다. 경로와 박스 위치는 [12개 배치 그림](maps/duct_position_routes/routes.png)과 [지도 좌표](maps/duct_position_routes/placements.yaml)에서 확인할 수 있다. 같은 명령을 전체 경로로 쓰면 `~/team_seven/scripts/drive_route.sh lor 2.5`다. 실행 후 아래 3번의 정합 확인을 거쳐 AUTONOMOUS를 선택한다. 기본 중앙 경로는 아래 2번으로 실행한다.
 
 **2. 주행할 때마다** 차량을 매핑 때의 출발 위치와 진행 방향에 맞추고 조이스틱을 STOP에 둔 채 실행한다.
 

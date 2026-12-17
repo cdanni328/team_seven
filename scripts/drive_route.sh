@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 set -e
 usage() {
-    echo "Usage: $0 {left_left|left_right|right_left|right_right} {2|2.5|3|3.5|4}" >&2
+    echo "Usage: drive_route.sh MODE SPEED, or MODE SPEED (e.g. lor 2.5)" >&2
+    echo "MODE uses first bend / straight / second bend: two l or r, one o. SPEED: 2, 2.5, 3, 3.5, 4." >&2
     exit 2
 }
+command_name=${0##*/}
+if [[ "$command_name" != drive_route.sh ]]; then
+    set -- "$command_name" "$@"
+fi
 [[ $# == 2 ]] || usage
 route=$1
 case "$route" in
-    left_left|left_right|right_left|right_right) ;;
+    [lr][lr]o|[lr]o[lr]|o[lr][lr]) directory=duct_position_routes ;;
+    left_left|left_right|right_left|right_right) directory=duct_obstacle_routes ;;
     *) usage ;;
 esac
 case "$2" in
@@ -18,7 +24,7 @@ case "$2" in
     *) usage ;;
 esac
 workspace=$(cd "$(dirname "$0")/.." && pwd)
-course="$workspace/maps/duct_obstacle_routes/${route}_${speed}mps.zip"
+course="$workspace/maps/$directory/${route}_${speed}mps.zip"
 [[ -r "$course" ]] || { echo "코스 파일을 읽을 수 없습니다: $course" >&2; exit 1; }
 source /opt/ros/humble/setup.bash
 source "$workspace/install/setup.bash"

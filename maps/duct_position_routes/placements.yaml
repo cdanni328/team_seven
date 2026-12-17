@@ -1,0 +1,96 @@
+llo:
+  scenario: llo
+  obstacles_m_deg: -5.175216,-1.310050,-45.718471;-2.337232,-1.016463,14.661753
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.1659
+  sampled_body_box_margin_m: 0.2073
+lro:
+  scenario: lro
+  obstacles_m_deg: -5.175216,-1.310050,-45.718471;-2.215738,-1.480833,14.661753
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2168
+  sampled_body_box_margin_m: 0.2058
+lol:
+  scenario: lol
+  obstacles_m_deg: -5.175216,-1.310050,-45.718471;0.822319,0.906016,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.2058
+lor:
+  scenario: lor
+  obstacles_m_deg: -5.175216,-1.310050,-45.718471;1.253787,0.695693,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.2058
+rlo:
+  scenario: rlo
+  obstacles_m_deg: -5.518857,-1.645179,-45.718471;-2.337232,-1.016463,14.661753
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.1996
+rro:
+  scenario: rro
+  obstacles_m_deg: -5.518857,-1.645179,-45.718471;-2.215738,-1.480833,14.661753
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2168
+  sampled_body_box_margin_m: 0.2077
+rol:
+  scenario: rol
+  obstacles_m_deg: -5.518857,-1.645179,-45.718471;0.822319,0.906016,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.208
+ror:
+  scenario: ror
+  obstacles_m_deg: -5.518857,-1.645179,-45.718471;1.253787,0.695693,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.208
+oll:
+  scenario: oll
+  obstacles_m_deg: -2.337232,-1.016463,14.661753;0.822319,0.906016,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.2073
+olr:
+  scenario: olr
+  obstacles_m_deg: -2.337232,-1.016463,14.661753;1.253787,0.695693,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2195
+  sampled_body_box_margin_m: 0.2073
+orl:
+  scenario: orl
+  obstacles_m_deg: -2.215738,-1.480833,14.661753;0.822319,0.906016,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2168
+  sampled_body_box_margin_m: 0.2077
+orr:
+  scenario: orr
+  obstacles_m_deg: -2.215738,-1.480833,14.661753;1.253787,0.695693,64.012735
+  box_size_m:
+  - 0.28
+  - 0.2
+  sampled_body_wall_margin_m: 0.2168
+  sampled_body_box_margin_m: 0.2077
