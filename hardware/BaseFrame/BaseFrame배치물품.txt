@@ -1,0 +1,12 @@
+1.카메라
+https://softwareservices.flir.com/BFS-U3-23S3/latest/40-Installation/Dimensions.htm
+카메라 마운트 (사용 X 예정)
+https://softwareservices.flir.com/BFS-U3-23S3/latest/40-Installation/Dimensions.htm
+
+2.라이다
+https://media.soselectronic.com/KatList/Ydlidar/TEA.pdf
+
+3.Jetson Orin Nano
+
+4.VESC
+https://trampa.co.uk/product/vesc6-mk6/
